@@ -51,3 +51,4 @@ terraform.rc
 /httpRequests/
 
 .idea/
+.env
