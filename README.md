@@ -43,8 +43,8 @@ requests** disabled so fork PRs cannot obtain AWS credentials.
 
 1. In AWS IAM, configure the GitHub OIDC provider and create a read-only plan
    role. In the role's trust policy, match the audience `sts.amazonaws.com`
-   and your repository's pull request subject. The standard subject for this
-   repository is `repo:MrKalister/vprofile-infra:pull_request`.
+   and this repository's pull request subject
+   `repo:MrKalister@90730760/vprofile-infra@1460704839:pull_request`.
    [GitHub OIDC setup for AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
 2. Grant the role read access to the EC2, EKS, and IAM resources Terraform
    manages, `s3:ListBucket` on `gitops-tf`, and `s3:GetObject` on
