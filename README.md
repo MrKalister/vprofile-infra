@@ -17,37 +17,17 @@ vProfile from Git.
 Run the examples from the repository root. Use the same backend and workspace
 throughout, and coordinate local and CI runs that share the state.
 
-## GitHub Actions
+Before using the setup or CI helper, create the shared config from the
+[example][helper-config] if it does not exist yet.
 
-The [Terraform workflow](.github/workflows/terraform.yml) runs when a pull
-request targeting `main` opens, reopens, or receives new commits. It runs
-`terraform validate` without AWS credentials. For PRs from branches in this
-repository, it then runs `terraform plan` against the S3 state. View the plan
-under **Checks → Terraform Validate and Plan → Plan**. Deployments use the
-local procedure below.
+```bash
+if [ ! -e helpers/vprofile-helpers.conf ]; then
+  cp helpers/vprofile-helpers.conf.example helpers/vprofile-helpers.conf
+fi
+```
 
-Fork PRs run validation only. Keep **Send write tokens to workflows from pull
-requests** disabled so fork PRs cannot obtain AWS credentials.
+Fill in the section for the helper you plan to run. Git ignores the local copy.
 
-### One-time setup
-
-1. In AWS IAM, configure the GitHub OIDC provider and create a read-only plan
-   role. In the role's trust policy, match the audience `sts.amazonaws.com`
-   and this repository's pull request subject
-   `repo:MrKalister@90730760/vprofile-infra@1460704839:pull_request`.
-   [GitHub OIDC setup for AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
-2. Grant the role read access to the EC2, EKS, and IAM resources Terraform
-   manages, `s3:ListBucket` on `gitops-tf`, and `s3:GetObject` on
-   `gitops-tf/vprofile/eks/terraform.tfstate`.
-3. In the GitHub repository, open **Settings → Secrets and variables →
-   Actions → Variables → New repository variable**. Enter
-   `TERRAFORM_PLAN_ROLE_ARN` as the name and the full IAM role ARN as the value,
-   then click **Add variable**.
-
-The CI plan uses the input defaults in `variables.tf` and the backend in
-`backend.tf`.
-
-## Deploy locally
 ## 1. Provision the cluster
 
 For a local deployment, review the plan before confirming `terraform apply`.
@@ -102,8 +82,7 @@ The helper writes or overwrites the vProfile project and application YAML
 files in that folder's `argocd/` directory. Set `ARGOCD_SETUP_GIT_REPO` to the
 SSH clone URL and `ARGOCD_SETUP_SSH_KEY` to the path to your private deploy key.
 
-Fill in the Argo CD section in `helpers/vprofile-helpers.conf`. If you need
-to create the shared config, copy the [example][helper-config] once.
+Fill in the Argo CD section in `helpers/vprofile-helpers.conf`.
 Command-line options override the matching `ARGOCD_SETUP_` settings.
 Setup uses a temporary kubeconfig to point Helm and kubectl at the same EKS
 cluster.
@@ -212,24 +191,18 @@ repository. Review those settings before deploying with CI.
 
 ### Pull request plans
 
-The [Terraform workflow](.github/workflows/terraform.yml) validates PRs
-targeting `main` and plans for same-repository branches. Find the plan under
-**Checks → Terraform Validate and Plan → Plan**. Keep **Send write tokens to
-workflows from pull requests** disabled for fork PRs.
+The [Terraform workflow](.github/workflows/terraform.yml) runs when a PR
+targeting `main` opens, reopens, or receives new commits. It validates Terraform
+without AWS credentials. For branches in the same repository, it also runs
+`terraform plan` against S3 state. Find the plan under **Checks →
+Terraform Validate and Plan → Plan**. Fork PRs run validation only. Keep
+**Send write tokens to workflows from pull requests** disabled.
 
 Use [the CI setup helper](helpers/setup-terraform-ci.sh) with active AWS
 credentials that can manage the GitHub OIDC provider and plan role. To have
 the helper set the repository variable, log in with `gh auth login` first.
 
-To keep your settings in one place, copy the
-[example config][helper-config] if you haven't created the shared file yet.
-
-```bash
-cp helpers/vprofile-helpers.conf.example helpers/vprofile-helpers.conf
-```
-
-Fill in the five required settings. The example shows where to find each value
-and how to format it. The `TF_CI_` prefix marks settings for this helper.
+Fill in the five required `TF_CI_` settings in `helpers/vprofile-helpers.conf`.
 Use the exact `sub` claim from a pull request run as `TF_CI_OIDC_SUBJECT`.
 GitHub supports both the legacy format `repo:OWNER/REPO:pull_request` and the
 immutable format `repo:OWNER@OWNER_ID/REPO@REPO_ID:pull_request`. Use the
@@ -244,9 +217,10 @@ on the command line. Run the helper with `--help` for the flags.
 
 Use an IAM role dedicated to Terraform pull request plans. The helper checks
 existing role policies and installs the read-only policy before granting
-GitHub trust. It then sets the repository variable `TERRAFORM_PLAN_ROLE_ARN`.
-To enter the ARN manually, set
-`TF_CI_SET_GITHUB_VARIABLE=false` or pass `--no-gh`. Set the variable under
+GitHub trust. The role can read the configured S3 state and the AWS resource
+metadata Terraform uses to plan. The helper also sets `TERRAFORM_PLAN_ROLE_ARN`.
+To enter the ARN manually, set `TF_CI_SET_GITHUB_VARIABLE=false` or pass
+`--no-gh`. Set the repository variable under
 **Settings → Secrets and variables → Actions → Variables**.
 
 ### Manual apply
@@ -268,7 +242,8 @@ once before the first run.
    bucket and `s3:GetObject` and `s3:PutObject` on the state key.
 4. Set `TERRAFORM_APPLY_ROLE_ARN` to the role ARN in the `eks` environment.
 
-After merging, select `main` under **Actions → Terraform Apply → Run workflow**.
+Once the workflow is on `main`, go to **Actions → Terraform Apply →
+Run workflow** and select `main`.
 The workflow creates and applies a fresh plan. If the run reports that `main`
 has advanced, start a new run.
 
