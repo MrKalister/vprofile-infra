@@ -27,7 +27,37 @@ receive public IP addresses on launch. The default node group has one
 The Kubernetes and Argo CD setup also uses `kubectl`, `eksctl`, and Helm. Those
 tools are not required to create or destroy the Terraform resources.
 
-## Deploy
+## GitHub Actions
+
+The [Terraform workflow](.github/workflows/terraform.yml) runs when a pull
+request targeting `main` opens, reopens, or receives new commits. It runs
+`terraform validate` without AWS credentials. For PRs from branches in this
+repository, it then runs `terraform plan` against the S3 state. View the plan
+under **Checks → Terraform Validate and Plan → Plan**. Deployments use the
+local procedure below.
+
+Fork PRs run validation only. Keep **Send write tokens to workflows from pull
+requests** disabled so fork PRs cannot obtain AWS credentials.
+
+### One-time setup
+
+1. In AWS IAM, configure the GitHub OIDC provider and create a read-only plan
+   role. In the role's trust policy, match the audience `sts.amazonaws.com`
+   and this repository's pull request subject
+   `repo:MrKalister@90730760/vprofile-infra@1460704839:pull_request`.
+   [GitHub OIDC setup for AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
+2. Grant the role read access to the EC2, EKS, and IAM resources Terraform
+   manages, `s3:ListBucket` on `gitops-tf`, and `s3:GetObject` on
+   `gitops-tf/vprofile/eks/terraform.tfstate`.
+3. In the GitHub repository, open **Settings → Secrets and variables →
+   Actions → Variables → New repository variable**. Enter
+   `TERRAFORM_PLAN_ROLE_ARN` as the name and the full IAM role ARN as the value,
+   then click **Add variable**.
+
+The CI plan uses the input defaults in `variables.tf` and the backend in
+`backend.tf`.
+
+## Deploy locally
 
 Run these commands from this directory:
 
