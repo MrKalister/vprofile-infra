@@ -58,6 +58,9 @@ tfplan
 id_rsa
 id_ed25519
 
+# Local CI helper settings
+/helpers/vprofile-helpers.conf
+
 # Default ignored files
 /shelf/
 /workspace.xml
