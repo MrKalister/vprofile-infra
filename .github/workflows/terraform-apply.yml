@@ -1,0 +1,54 @@
+name: Terraform Apply
+
+on:
+  workflow_dispatch:
+
+env:
+  TF_IN_AUTOMATION: 'true'
+
+jobs:
+  apply:
+    name: Apply Terraform to EKS
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: eks
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: vprofile-eks-terraform-apply
+      cancel-in-progress: false
+
+    steps:
+      - name: Verify the selected commit is current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$GITHUB_SHA" != "$main_sha" ]]; then
+            echo '::error::main has advanced. Start a new Terraform Apply run from main.'
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: '1.16.1'
+          terraform_wrapper: false
+
+      - name: Assume AWS apply role
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.TERRAFORM_APPLY_ROLE_ARN }}
+          role-duration-seconds: 7200
+          aws-region: us-east-1
+
+      - name: Create deployment plan
+        run: |
+          terraform init -input=false -lockfile=readonly
+          terraform plan -input=false -no-color -out="$RUNNER_TEMP/eks.tfplan"
+
+      - name: Apply deployment plan
+        run: terraform apply -input=false -no-color "$RUNNER_TEMP/eks.tfplan"

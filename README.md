@@ -192,7 +192,7 @@ Use a local `terraform.tfvars` file or `-var` to override the defaults in
 Both workflows use the Terraform defaults and backend checked into the
 repository. Review those settings before deploying with CI.
 
-### Pull request plans
+### Pull request plans and main validation
 
 The [Terraform workflow](.github/workflows/terraform.yml) runs when a PR
 targeting `main` opens, reopens, or receives new commits. It validates Terraform
@@ -200,6 +200,10 @@ without AWS credentials. For branches in the same repository, it also runs
 `terraform plan` against S3 state. Find the plan under **Checks →
 Terraform Validate and Plan → Plan**. Fork PRs run validation only. Keep
 **Send write tokens to workflows from pull requests** disabled.
+
+Each push to `main`, including a PR merge, runs `terraform validate` on the
+updated branch without AWS credentials. Find the result in **Actions →
+Terraform**.
 
 Use [the CI setup helper](helpers/setup-terraform-ci.sh) with active AWS
 credentials that can manage the GitHub OIDC provider and plan role. To have
@@ -226,7 +230,7 @@ To enter the ARN manually, set `TF_CI_SET_GITHUB_VARIABLE=false` or pass
 `--no-gh`. Set the repository variable under
 **Settings → Secrets and variables → Actions → Variables**.
 
-### Manual apply
+### Apply after merging to main
 
 Set up the [Terraform Apply workflow](.github/workflows/terraform-apply.yml)
 once before the first run.
@@ -245,10 +249,11 @@ once before the first run.
    bucket and `s3:GetObject` and `s3:PutObject` on the state key.
 4. Set `TERRAFORM_APPLY_ROLE_ARN` to the role ARN in the `eks` environment.
 
-Once the workflow is on `main`, go to **Actions → Terraform Apply →
-Run workflow** and select `main`.
-The workflow creates and applies a fresh plan. If the run reports that `main`
-has advanced, start a new run.
+After merging a pull request into `main`, check the validation run in
+**Actions → Terraform**. To deploy, go to **Actions → Terraform Apply →
+Run workflow**, select `main`, and click **Run workflow** in the dropdown.
+The manual run checks that its commit is still at the tip of `main`, then
+creates and applies a fresh plan. If `main` has advanced, start a new run.
 
 [acm-details]: https://docs.aws.amazon.com/acm/latest/userguide/gs-acm-describe.html
 [eks-access]: https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html
