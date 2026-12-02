@@ -62,6 +62,25 @@ run_change() {
   "$@"
 }
 
+read_initial_admin_password() {
+  kubectl -n argocd get secret argocd-initial-admin-secret --ignore-not-found \
+    -o jsonpath='{.data.password}'
+}
+
+reset_admin_password() {
+  local admin_enabled
+  admin_enabled=$(kubectl -n argocd get configmap argocd-cm \
+    -o jsonpath='{.data.admin\.enabled}')
+  [[ $admin_enabled != false ]] || die 'The Argo CD admin account is disabled.'
+  run_local 'Clear the stored admin password hash and modification time.' \
+    kubectl -n argocd patch secret argocd-secret --type merge \
+    -p '{"data":{"admin.password":null,"admin.passwordMtime":null}}'
+  run_local 'Restart Argo CD so it generates a new admin password.' \
+    kubectl -n argocd rollout restart deployment/argocd-server
+  run_local 'Wait for the Argo CD server after resetting the password.' \
+    kubectl -n argocd rollout status deployment/argocd-server --timeout=180s
+}
+
 usage() {
   cat <<'EOF'
 Usage: bash helpers/setup-argocd-vprofile.sh [options]
@@ -99,6 +118,8 @@ Run from the directory where you want argocd-ingress.yaml written.
 The helper applies the ingress and writes and applies the project and app
 manifests in the manifest repository. DNS setup and Argo CD login still require
 an interactive terminal with --yes.
+Rerunning setup resets the admin password and restarts the existing Argo CD
+server before login. First-time setup uses the password Argo CD generates.
 
 With the config filled in:
   bash helpers/setup-argocd-vprofile.sh
@@ -296,6 +317,7 @@ run_change 'Install or upgrade the AWS Load Balancer Controller.' \
 run_local 'Verify that the controller deployment is ready.' \
   kubectl rollout status deployment/aws-load-balancer-controller \
   -n kube-system --timeout=180s
+existing_argocd_secret=$(kubectl -n argocd get secret argocd-secret --ignore-not-found -o name)
 run_change 'Install or upgrade Argo CD.' \
   "${helm_cmd[@]}" upgrade --install argocd argo/argo-cd --version "$argocd_chart_version" \
   --create-namespace -n argocd
@@ -356,20 +378,32 @@ fi
 printf 'Create DNS CNAME: %s -> %s\n' "$argocd_domain" "$ingress_address"
 read -r -p 'After confirming the CNAME resolves, press Enter to continue... '
 
+previous_password=''
+if [[ -n $existing_argocd_secret ]]; then
+  previous_password=$(read_initial_admin_password)
+  run_change 'Reset the existing Argo CD admin password and restart argocd-server.' \
+    reset_admin_password
+fi
+
+initial_password=$(read_initial_admin_password)
+[[ -n $initial_password ]] || die 'The Argo CD server did not create an initial admin password.'
+[[ $initial_password != "$previous_password" ]] || \
+  die 'The initial admin password did not change after reset. Check the argocd-server logs.'
+
 # Send the password straight to the terminal so redirected setup logs omit it.
 {
-  printf 'Initial Argo CD admin password (enter it at the next prompt):\n'
-  run_local 'Read the initial Argo CD admin password.' \
-    kubectl -n argocd get secret argocd-initial-admin-secret \
-    -o jsonpath='{.data.password}' | base64 -d
+  printf 'Generated Argo CD admin password (enter it at the next prompt):\n'
+  printf '%s' "$initial_password" | base64 -d
   printf '\n'
 } >/dev/tty
+unset previous_password initial_password
+# Use gRPC-Web through the ALB's HTTP backend.
 run_local 'Log in to the Argo CD server as admin.' \
-  argocd login "$argocd_server" --username admin
+  argocd login "$argocd_server" --username admin --grpc-web
 
 # Stage 5. Register the application repository and configure ECR access.
 run_change 'Register the vProfile Helm Git repository in Argo CD.' \
-  argocd repo add "$git_repo" --ssh-private-key-path "$ssh_key_path" \
+  argocd repo add "$git_repo" --ssh-private-key-path "$ssh_key_path" --grpc-web \
   || die 'Could not register Git repo; check SSH access and Argo CD login.'
 
 run_local 'List managed node groups.' \

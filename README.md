@@ -97,8 +97,11 @@ bash helpers/setup-argocd-vprofile.sh
 2. The helper waits up to 600 seconds for the public load balancer hostname.
    Adjust this with `ARGOCD_SETUP_ALB_WAIT_SECONDS` or `--alb-wait-seconds`.
    When it prints the hostname, create the requested CNAME. Once it resolves,
-   continue and log in as `admin` with the initial password printed in the
-   terminal.
+   continue and log in as `admin` with the generated password printed in the
+   terminal. On reruns against an existing installation, the helper prompts
+   to reset the admin password and restart `argocd-server` before login.
+   `--yes` approves the reset automatically. The new password replaces any
+   password previously set in the UI.
 3. The helper registers the Helm repository, grants the worker node role
    `AmazonEC2ContainerRegistryFullAccess`, and writes and applies the project
    and application manifests under `argocd/` in the local checkout. Argo CD
