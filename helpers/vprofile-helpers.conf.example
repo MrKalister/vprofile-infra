@@ -1,0 +1,107 @@
+# Copy this file to vprofile-helpers.conf and fill in the section you need.
+# Use KEY=value without quotes or spaces around the equals sign.
+# TF_CI_ settings belong to the Terraform CI helper.
+
+# Choose a name for a dedicated AWS IAM role for Terraform pull request plans.
+# Find existing names in AWS Console > IAM > Roles. Example: example-ci-plan
+TF_CI_ROLE_NAME=
+
+# Open your infrastructure repository on GitHub and look at the URL.
+# For https://github.com/example-org/demo, enter example-org/demo.
+# The first part is the user or organization. The second is the repository name.
+TF_CI_GITHUB_REPO=
+
+# Copy the exact sub claim from a GitHub Actions pull request run. Use the
+# GitHub OIDC debugger to check it, especially if the repository customizes it.
+# https://docs.github.com/en/actions/reference/security/oidc#debugging-your-oidc-claims
+# Standard pull request subjects can look like either of these examples:
+#   Legacy:    repo:example-org/demo:pull_request
+#   Immutable: repo:example-org@123456/demo@654321:pull_request
+# OWNER and REPO are the two parts of TF_CI_GITHUB_REPO above.
+# For the immutable format, replace example-org/demo with your repository:
+#   gh api repos/example-org/demo \
+#     --jq '{owner_id: .owner.id, repo_id: .id}'
+# owner_id is the number for the user or organization that owns the repository.
+# repo_id is the number for the repository itself.
+TF_CI_OIDC_SUBJECT=
+
+# Open backend.tf and find the backend "s3" block.
+# Copy the value of bucket without quotes. This is the S3 bucket name.
+TF_CI_STATE_BUCKET=
+
+# Copy the value of key from the same block without quotes. This is the path
+# inside the bucket where Terraform stores its state, such as demo/state.tfstate.
+TF_CI_STATE_KEY=
+
+# The GitHub workflow needs an Actions variable named TERRAFORM_PLAN_ROLE_ARN.
+# The script sets it using your GitHub CLI login by default.
+# Uncomment the line below or pass --no-gh to print the ARN for manual entry.
+# In the repository, go to Settings > Secrets and variables > Actions > Variables.
+# TF_CI_SET_GITHUB_VARIABLE=false
+
+# Argo CD and vProfile setup
+
+# Use the Terraform region and cluster name in your deployment.
+# Run terraform output -raw cluster_name to get the live cluster name.
+ARGOCD_SETUP_REGION=
+ARGOCD_SETUP_CLUSTER=
+
+# In AWS Console > EKS > your cluster > Compute, copy the node group name.
+# This project's Terraform names it <cluster-name>-nodes.
+ARGOCD_SETUP_NODEGROUP=
+
+# Choose a name for the controller IAM policy, or enter the one you already use.
+# Example: example-load-balancer-controller
+ARGOCD_SETUP_IAM_POLICY=
+
+# Set the Argo CD Helm chart version, such as 9.5.2.
+# Set the cert-manager release tag, including the v, such as v1.16.1.
+ARGOCD_SETUP_CHART_VERSION=
+ARGOCD_SETUP_CERT_MANAGER_VERSION=
+
+# Open AWS Certificate Manager in the cluster region. Copy the ARN of an
+# Issued certificate that covers your Argo CD hostname.
+# Example: arn:aws:acm:us-east-1:123456789012:certificate/<certificate-id>
+ARGOCD_SETUP_CERTIFICATE_ARN=
+
+# Enter the hostname you want to point to the load balancer.
+# Example: argocd.example.com
+ARGOCD_SETUP_DOMAIN=
+
+# Enter the path on your computer to your local vprofile-helm checkout.
+# Relative paths start from the directory where you run the script.
+# Use ../vprofile-helm when running from the infrastructure repo root.
+# Use an absolute path, such as /home/you/projects/vprofile-helm, from any directory.
+ARGOCD_SETUP_MANIFEST_REPO=
+
+# Copy the SSH clone URL from GitHub > your Helm repository > Code > SSH.
+# Example: git@github.com:example-org/vprofile-helm.git
+ARGOCD_SETUP_GIT_REPO=
+
+# Alternatively, leave the Git URL blank and enter the GitHub user or
+# organization that owns the vprofile-helm repository.
+# ARGOCD_SETUP_GITHUB_ACCOUNT=
+
+# Enter the path to the SSH private key with read access to that Git repo.
+# An absolute path or a path starting with ~/ works.
+# Example: ~/.ssh/vprofile-deploy
+ARGOCD_SETUP_SSH_KEY=
+
+# Optional. Enter a different hostname for the Argo CD CLI login.
+# A blank value uses ARGOCD_SETUP_DOMAIN.
+# ARGOCD_SETUP_SERVER=
+
+# Optional. How long to wait for the Argo CD load balancer hostname in seconds.
+# ARGOCD_SETUP_ALB_WAIT_SECONDS=600
+
+# Argo CD and vProfile teardown
+# Teardown reuses the Argo CD setup settings above. The options below
+# apply only to teardown.
+
+# Set how long to wait for Kubernetes and AWS cleanup, in seconds.
+# ARGOCD_TEARDOWN_WAIT_SECONDS=600
+#
+# Set the directory with the Terraform files used for this deployment.
+# Defaults to the infrastructure repo root. Relative paths start from the
+# directory where you run the script.
+# ARGOCD_TEARDOWN_TERRAFORM_DIR=
