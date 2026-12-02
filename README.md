@@ -74,16 +74,22 @@ certificate for `argocd.kalister.biz`. Check ACM to see whether you can reuse
 that certificate. After the load balancer is created, you'll need access to
 your DNS provider to point the Argo CD hostname at it.
 
-`ARGOCD_SETUP_MANIFEST_REPO` is the path to your local `vprofile-helm` checkout.
-Relative paths start from the directory where you run the script. From the
-repo root, use `../vprofile-helm` if the repos are next to each other. Use an
+`ARGOCD_SETUP_MANIFEST_REPO` is the path to your local Helm repository checkout.
+Relative paths start from the directory where you run the script. Use an
 absolute path to reuse the same setting from any directory.
 The helper writes or overwrites the vProfile project and application YAML
 files in that folder's `argocd/` directory. Set `ARGOCD_SETUP_GIT_REPO` to the
-SSH clone URL and `ARGOCD_SETUP_SSH_KEY` to the path to your private deploy key.
+SSH clone URL Argo CD uses to fetch `helm/vprofile` from `main`. Set
+`ARGOCD_SETUP_SSH_KEY` to the path to a private key with read access to that
+repository.
+
+`ARGOCD_SETUP_SERVER` is an optional hostname override for `argocd login`.
+The helper logs in to `ARGOCD_SETUP_DOMAIN` by default.
 
 Fill in the Argo CD section in `helpers/vprofile-helpers.conf`.
 Command-line options override the matching `ARGOCD_SETUP_` settings.
+The helper defaults to Terraform's `<cluster-name>-nodes` naming convention.
+Use `--nodegroup` if your node group has a custom name.
 Setup uses a temporary kubeconfig to point Helm and kubectl at the same EKS
 cluster.
 
@@ -206,8 +212,9 @@ updated branch without AWS credentials. Find the result in **Actions →
 Terraform**.
 
 Use [the CI setup helper](helpers/setup-terraform-ci.sh) with active AWS
-credentials that can manage the GitHub OIDC provider and plan role. To have
-the helper set the repository variable, log in with `gh auth login` first.
+credentials that can manage the GitHub OIDC provider and plan role. By default,
+the helper sets the repository variable automatically. For this mode, install
+GitHub CLI (`gh`) and run `gh auth login` before running the helper.
 
 Fill in the five required `TF_CI_` settings in `helpers/vprofile-helpers.conf`.
 Use the exact `sub` claim from a pull request run as `TF_CI_OIDC_SUBJECT`.
@@ -225,9 +232,10 @@ on the command line. Run the helper with `--help` for the flags.
 Use an IAM role dedicated to Terraform pull request plans. The helper checks
 existing role policies and installs the read-only policy before granting
 GitHub trust. The role can read the configured S3 state and the AWS resource
-metadata Terraform uses to plan. The helper also sets `TERRAFORM_PLAN_ROLE_ARN`.
-To enter the ARN manually, set `TF_CI_SET_GITHUB_VARIABLE=false` or pass
-`--no-gh`. Set the repository variable under
+metadata Terraform uses to plan.
+
+To run the helper without GitHub CLI, set `TF_CI_SET_GITHUB_VARIABLE=false` or
+pass `--no-gh`. Copy the printed ARN into `TERRAFORM_PLAN_ROLE_ARN` under
 **Settings → Secrets and variables → Actions → Variables**.
 
 ### Apply after merging to main
