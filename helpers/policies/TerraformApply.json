@@ -1,0 +1,155 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListStateBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::@STATE_BUCKET@"
+    },
+    {
+      "Sid": "ReadWriteState",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::@STATE_BUCKET@/@STATE_KEY@"
+    },
+    {
+      "Sid": "ReadRegionalNetworking",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeAvailabilityZones", "ec2:DescribeInternetGateways",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeRouteTables", "ec2:DescribeSubnets", "ec2:DescribeTags",
+        "ec2:DescribeVpcAttribute", "ec2:DescribeVpcs"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "@AWS_REGION@"}}
+    },
+    {
+      "Sid": "ManageRegionalNetworking",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateVpc", "ec2:ModifyVpcAttribute", "ec2:DeleteVpc",
+        "ec2:CreateSubnet", "ec2:ModifySubnetAttribute", "ec2:DeleteSubnet",
+        "ec2:CreateInternetGateway", "ec2:AttachInternetGateway",
+        "ec2:DetachInternetGateway", "ec2:DeleteInternetGateway",
+        "ec2:CreateRouteTable", "ec2:DeleteRouteTable",
+        "ec2:CreateRoute", "ec2:ReplaceRoute", "ec2:DeleteRoute",
+        "ec2:AssociateRouteTable", "ec2:ReplaceRouteTableAssociation",
+        "ec2:DisassociateRouteTable", "ec2:CreateTags", "ec2:DeleteTags"
+      ],
+      "Resource": [
+        "arn:aws:ec2:@AWS_REGION@:@AWS_ACCOUNT_ID@:vpc/*", "arn:aws:ec2:@AWS_REGION@:@AWS_ACCOUNT_ID@:subnet/*",
+        "arn:aws:ec2:@AWS_REGION@:@AWS_ACCOUNT_ID@:internet-gateway/*", "arn:aws:ec2:@AWS_REGION@:@AWS_ACCOUNT_ID@:route-table/*"
+      ]
+    },
+    {
+      "Sid": "CreateRegionalCluster",
+      "Effect": "Allow",
+      "Action": "eks:CreateCluster",
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "@AWS_REGION@"}}
+    },
+    {
+      "Sid": "ManageProjectCluster",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DescribeCluster", "eks:UpdateClusterConfig", "eks:UpdateClusterVersion",
+        "eks:DeleteCluster", "eks:CreateAccessEntry", "eks:CreateNodegroup",
+        "eks:CreateAddon", "eks:ListPodIdentityAssociations"
+      ],
+      "Resource": "arn:aws:eks:@AWS_REGION@:@AWS_ACCOUNT_ID@:cluster/@EKS_CLUSTER_NAME@"
+    },
+    {
+      "Sid": "ManageProjectNodegroup",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DescribeNodegroup", "eks:UpdateNodegroupConfig",
+        "eks:UpdateNodegroupVersion", "eks:DeleteNodegroup"
+      ],
+      "Resource": "arn:aws:eks:@AWS_REGION@:@AWS_ACCOUNT_ID@:nodegroup/@EKS_CLUSTER_NAME@/@EKS_CLUSTER_NAME@-nodes/*"
+    },
+    {
+      "Sid": "ManageProjectAddon",
+      "Effect": "Allow",
+      "Action": ["eks:DescribeAddon", "eks:UpdateAddon", "eks:DeleteAddon"],
+      "Resource": "arn:aws:eks:@AWS_REGION@:@AWS_ACCOUNT_ID@:addon/@EKS_CLUSTER_NAME@/aws-ebs-csi-driver/*"
+    },
+    {
+      "Sid": "ReadUpdatesAndManageTags",
+      "Effect": "Allow",
+      "Action": ["eks:DescribeUpdate", "eks:ListTagsForResource", "eks:TagResource", "eks:UntagResource"],
+      "Resource": [
+        "arn:aws:eks:@AWS_REGION@:@AWS_ACCOUNT_ID@:cluster/@EKS_CLUSTER_NAME@",
+        "arn:aws:eks:@AWS_REGION@:@AWS_ACCOUNT_ID@:nodegroup/@EKS_CLUSTER_NAME@/@EKS_CLUSTER_NAME@-nodes/*",
+        "arn:aws:eks:@AWS_REGION@:@AWS_ACCOUNT_ID@:addon/@EKS_CLUSTER_NAME@/aws-ebs-csi-driver/*"
+      ]
+    },
+    {
+      "Sid": "ManageEksServiceRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole", "iam:GetRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
+        "iam:DeleteRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole", "iam:ListRoleTags", "iam:TagRole", "iam:UntagRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EKS_CLUSTER_NAME@-cluster-role",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EKS_CLUSTER_NAME@-node-role",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EBS_CSI_ROLE_NAME@"
+      ]
+    },
+    {
+      "Sid": "AttachEksManagedPolicies",
+      "Effect": "Allow",
+      "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+      "Resource": [
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EKS_CLUSTER_NAME@-cluster-role",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EKS_CLUSTER_NAME@-node-role",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EBS_CSI_ROLE_NAME@"
+      ],
+      "Condition": {"ArnEquals": {"iam:PolicyARN": [
+        "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy",
+        "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
+        "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
+        "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+        "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+      ]}}
+    },
+    {
+      "Sid": "PassEksServiceRoles",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EKS_CLUSTER_NAME@-cluster-role",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EKS_CLUSTER_NAME@-node-role",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/@EBS_CSI_ROLE_NAME@"
+      ],
+      "Condition": {"StringEquals": {"iam:PassedToService": ["eks.amazonaws.com", "ec2.amazonaws.com"]}}
+    },
+    {
+      "Sid": "CreateEksServiceLinkedRoles",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": [
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup"
+      ],
+      "Condition": {"StringEquals": {"iam:AWSServiceName": ["eks.amazonaws.com", "eks-nodegroup.amazonaws.com"]}}
+    },
+    {
+      "Sid": "ManageEksIrsaProvider",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateOpenIDConnectProvider", "iam:GetOpenIDConnectProvider",
+        "iam:DeleteOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint",
+        "iam:AddClientIDToOpenIDConnectProvider", "iam:RemoveClientIDFromOpenIDConnectProvider",
+        "iam:ListOpenIDConnectProviderTags", "iam:TagOpenIDConnectProvider", "iam:UntagOpenIDConnectProvider"
+      ],
+      "Resource": [
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:oidc-provider/oidc.eks.@AWS_REGION@.amazonaws.com/id/*",
+        "arn:aws:iam::@AWS_ACCOUNT_ID@:oidc-provider/oidc-eks.@AWS_REGION@.api.aws/id/*"
+      ]
+    }
+  ]
+}
