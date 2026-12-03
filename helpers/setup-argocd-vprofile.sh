@@ -104,7 +104,7 @@ Required settings:
   --git-repo URL           ARGOCD_SETUP_GIT_REPO
 
 Optional settings and flags:
-  --nodegroup NAME         Override the default <cluster-name>-nodes
+  --nodegroup NAME         ARGOCD_SETUP_NODEGROUP (default <cluster-name>-nodes)
   --argocd-server HOST     ARGOCD_SETUP_SERVER, CLI login host (defaults to --domain)
   --alb-wait-seconds N     ARGOCD_SETUP_ALB_WAIT_SECONDS (default 600)
   --yes, -y                Approve setup changes automatically

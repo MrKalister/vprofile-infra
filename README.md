@@ -89,7 +89,7 @@ The helper logs in to `ARGOCD_SETUP_DOMAIN` by default.
 Fill in the Argo CD section in `helpers/vprofile-helpers.conf`.
 Command-line options override the matching `ARGOCD_SETUP_` settings.
 The helper defaults to Terraform's `<cluster-name>-nodes` naming convention.
-Use `--nodegroup` if your node group has a custom name.
+Set `ARGOCD_SETUP_NODEGROUP` or use `--nodegroup` if your node group has a custom name.
 Setup uses a temporary kubeconfig to point Helm and kubectl at the same EKS
 cluster.
 

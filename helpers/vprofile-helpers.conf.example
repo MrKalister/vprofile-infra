@@ -38,6 +38,9 @@ TF_CI_STATE_KEY=<state-prefix>/terraform.tfstate
 ARGOCD_SETUP_REGION=<aws-region>
 ARGOCD_SETUP_CLUSTER=<cluster-name>
 
+# Optional. Override the default <cluster-name>-nodes.
+# ARGOCD_SETUP_NODEGROUP=<node-group-name>
+
 # Enter the full IAM policy name for the AWS Load Balancer Controller.
 # Use the exact name if the policy already exists.
 ARGOCD_SETUP_IAM_POLICY=<iam-policy-name>
