@@ -21,7 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
           persist-credentials: false
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -33,46 +32,51 @@ jobs:
           terraform init -backend=false -input=false -lockfile=readonly
           terraform validate -no-color
 
-      - name: Remind about Terraform Apply on Telegram
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          before_sha="$BEFORE_SHA"
-          if [[ "$before_sha" =~ ^0+$ ]]; then
-            before_sha=$(git hash-object -w -t tree /dev/null)
-          fi
-          changed=$(git diff --name-only "$before_sha" "$GITHUB_SHA" -- \
-            ':(glob)**/*.tf' ':(glob)**/*.tf.json' '.terraform.lock.hcl')
-          [[ -n "$changed" ]] || exit 0
-
-          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
-            echo '::notice::Telegram reminder skipped. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in GitHub Actions secrets.'
-            exit 0
-          fi
-
-          apply_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/terraform-apply.yml"
-          message=$(printf '✅ Terraform прошёл валидацию\nРепозиторий: %s\nКоммит: %.7s\n\nЗапусти Terraform Apply из main:\n%s' \
-            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$apply_url")
-
-          curl --fail --silent --show-error --max-time 15 --config - \
-            --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
-            --data-urlencode "text=$message" \
-            --output /dev/null \
-            <<< "url = \"https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage\""
-
       - name: Assume AWS plan role
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.TERRAFORM_PLAN_ROLE_ARN }}
           aws-region: us-east-1
 
       - name: Plan
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        id: plan
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         run: |
           terraform init -input=false -lockfile=readonly
-          terraform plan -input=false -lock=false -no-color
+          plan_status=0
+          terraform plan -input=false -lock=false -no-color -detailed-exitcode || plan_status=$?
+          case "$plan_status" in
+            0) echo 'has_changes=false' >> "$GITHUB_OUTPUT" ;;
+            2) echo 'has_changes=true' >> "$GITHUB_OUTPUT" ;;
+            *) exit "$plan_status" ;;
+          esac
+
+      - name: Remind about Terraform Apply on Telegram
+        if: >-
+          success() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.plan.outputs.has_changes == 'true'
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo '::notice::Telegram reminder skipped. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in GitHub Actions secrets.'
+            exit 0
+          fi
+
+          apply_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/terraform-apply.yml"
+          plan_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          message=$(printf 'Terraform обнаружил изменения в плане\nРепозиторий: %s\nКоммит: %.7s\n\nПосмотреть план:\n%s\n\nЗапустить Terraform Apply из main:\n%s' \
+            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$plan_url" "$apply_url")
+
+          curl --fail --silent --show-error --max-time 15 --config - \
+            --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+            --data-urlencode "text=$message" \
+            --output /dev/null \
+            <<< "url = \"https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage\""

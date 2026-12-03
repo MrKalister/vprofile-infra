@@ -30,7 +30,7 @@ usage() {
   cat <<'EOF'
 Usage: bash helpers/setup-terraform-ci.sh [options]
 
-Configure both AWS roles for Terraform CI: the pull request plan role and
+Configure both AWS roles for Terraform CI: the plan role for PRs and main, and
 the deployment role for GitHub environment eks.
 Uses the active AWS CLI credentials and GitHub CLI login.
 
@@ -57,7 +57,8 @@ It sets both GitHub variables unless you pass --no-gh or set
 TF_CI_SET_GITHUB_VARIABLES=false in the file.
 
 For plans, match the state location in backend.tf and use the exact pull
-request subject. The helper installs TerraformPlanReadOnly.
+request subject. The helper also trusts pushes to main in the same repository
+and installs TerraformPlanReadOnly.
 For apply, restrict the eks environment to main in GitHub and supply its exact
 OIDC subject. The helper adds the project's inline deployment policy to an
 apply role without permissions. You can supply a customer-managed policy ARN
@@ -165,6 +166,8 @@ fi
 [[ $apply_oidc_subject =~ ^repo:([^/@:]+)(@[0-9]+)?/([^/@:]+)(@[0-9]+)?:environment:$apply_environment$ &&
    ${BASH_REMATCH[1]}/${BASH_REMATCH[3]} == "$github_repo" ]] ||
   die "Use the exact OIDC subject for $github_repo in environment $apply_environment."
+# Reuse the repository identity, including immutable IDs when present.
+plan_main_oidc_subject="${apply_oidc_subject%:environment:$apply_environment}:ref:refs/heads/main"
 [[ -z $apply_policy_arn || $apply_policy_arn =~ ^arn:aws:iam::[0-9]{12}:policy/[a-zA-Z0-9_+=,.@/-]+$ ]] ||
   die 'Use a customer-managed IAM policy ARN for apply.'
 
@@ -249,7 +252,7 @@ else
 fi
 
 render_policy() {
-  local template="$helper_dir/policies/$1.json" subject=${2:-} document
+  local template="$helper_dir/policies/$1.json" subjects_json=${2:-} document
   [[ -s $template && -r $template ]] || die "Could not read IAM policy template: $template"
   document=$(< "$template") || return
   document=${document//@STATE_BUCKET@/$state_bucket}
@@ -260,7 +263,7 @@ render_policy() {
   document=${document//@EBS_CSI_ROLE_NAME@/$ebs_csi_role}
   document=${document//@OIDC_PROVIDER_ARN@/$oidc_provider_arn}
   document=${document//@OIDC_HOST@/$oidc_host}
-  document=${document//@OIDC_SUBJECT@/$subject}
+  document=${document//'"@OIDC_SUBJECTS_JSON@"'/$subjects_json}
   printf '%s\n' "$document"
 }
 
@@ -274,10 +277,13 @@ install_inline_policy() {
 configure_role() {
   local name=$1 subject=$2 mode=$3 role_info=$4
   local trust_policy role_arn max_session_duration needs_apply_policy=true
+  local subjects_json="\"$subject\""
   local -a session_args=()
 
-  # Set the exact subject on the selected role, including on reruns.
-  trust_policy=$(render_policy GitHubOIDCTrust "$subject") || return
+  if [[ $mode == plan ]]; then
+    subjects_json="[\"$subject\", \"$plan_main_oidc_subject\"]"
+  fi
+  trust_policy=$(render_policy GitHubOIDCTrust "$subjects_json") || return
   if [[ -n $role_info ]]; then
     read -r role_arn max_session_duration needs_apply_policy <<< "$role_info"
   else
