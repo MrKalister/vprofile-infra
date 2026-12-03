@@ -300,7 +300,9 @@ if run_local 'Check whether the controller IAM policy exists.' \
 else
   run_change 'Create the controller IAM policy.' \
     aws iam create-policy --policy-name "$iam_policy_name" \
-    --policy-document "file://$tmp_policy" >/dev/null
+    --policy-document "file://$tmp_policy" \
+    --tags "Key=vprofile-setup-cluster,Value=arn:aws:eks:$aws_region:$account_id:cluster/$cluster_name" \
+    >/dev/null
 fi
 
 if run_local 'Check for the controller IAM service account.' \

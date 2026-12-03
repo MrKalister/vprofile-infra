@@ -5,7 +5,6 @@ set -euo pipefail
 export AWS_PAGER='' AWS_CLI_AUTO_PROMPT=off
 
 readonly controller=aws-load-balancer-controller
-readonly cert_manager_releases=https://github.com/cert-manager/cert-manager/releases
 readonly app_type=applications.argoproj.io
 readonly app_name=vprofile
 
@@ -13,9 +12,9 @@ usage() {
   cat <<'EOF'
 Usage: bash helpers/teardown-vprofile.sh [options]
 
-Delete the vProfile ingress first and the Argo CD ingress second, verify
-AWS load balancer cleanup, remove the controller IAM service account, then
-offer a Terraform destroy. Uses the active AWS credentials.
+Remove the ingresses and the vProfile application while their controllers are
+running. Verify AWS networking cleanup, remove the controller IAM resources,
+then destroy the Terraform workspace. Uses the active AWS credentials.
 
 The helper reuses ARGOCD_SETUP_ settings from vprofile-helpers.conf.
 Command-line options override the file for the current run.
@@ -24,28 +23,21 @@ Options:
   --region REGION          ARGOCD_SETUP_REGION
   --cluster NAME           ARGOCD_SETUP_CLUSTER
   --git-repo URL           ARGOCD_SETUP_GIT_REPO
-  --iam-policy NAME        ARGOCD_SETUP_IAM_POLICY (full teardown)
-  --cert-manager VERSION   ARGOCD_SETUP_CERT_MANAGER_VERSION (full teardown)
+  --iam-policy NAME        ARGOCD_SETUP_IAM_POLICY
   --wait-seconds SECONDS   ARGOCD_TEARDOWN_WAIT_SECONDS (default 600)
   --terraform-dir DIR      ARGOCD_TEARDOWN_TERRAFORM_DIR (default repository root)
-  --full-destroy           Also remove the app, Helm releases, and setup add-ons
-  --destroy-cluster        Alias for the default teardown
+  --yes, -y                Approve cleanup, data deletion, and Terraform destroy
   --help, -h               Show this help
 
-Requires AWS CLI, kubectl, eksctl, jq, and Terraform. Full teardown also
-requires Helm and typed approval before deleting the app and its data.
-Both modes verify Terraform state and require confirmation before destroy.
-
-Remove manually created CNAMEs at your DNS provider before deleting the ingresses.
-The helper uses a temporary kubeconfig. Local manifests, ACM certificates,
-the state bucket, and retained storage are left for separate review.
+Requires AWS CLI, kubectl, eksctl, jq, and Terraform. The helper uses a
+temporary kubeconfig and verifies Terraform state before deleting resources.
+Automatic policy deletion requires an unused controller policy tagged for this
+cluster. Review retained policies and storage, ACM certificates, and the state
+bucket separately. Back up application data and remove manual CNAMEs first.
 
 Examples:
-  # Delete both ingresses and the IAM service account, then review Terraform destroy.
   bash helpers/teardown-vprofile.sh
-
-  # Remove the remaining Argo CD setup resources before Terraform destroy.
-  bash helpers/teardown-vprofile.sh --full-destroy
+  bash helpers/teardown-vprofile.sh --yes
 EOF
 }
 
@@ -55,6 +47,11 @@ die() {
 }
 
 approve() {
+  if [[ $auto_approve == true ]]; then
+    printf '\n%s Approved by --yes.\n' "$1"
+    return 0
+  fi
+
   local answer
   printf '\n%s [y/N] ' "$1" >/dev/tty
   read -r answer </dev/tty || die 'Interactive confirmation requires a terminal.'
@@ -166,10 +163,9 @@ aws_region=''
 cluster_name=''
 git_repo=''
 iam_policy_name=''
-cert_manager_version=''
 wait_seconds=600
 terraform_dir=''
-full_destroy=false
+auto_approve=false
 
 if [[ -e $config_file ]]; then
   line_number=0
@@ -186,7 +182,6 @@ if [[ -e $config_file ]]; then
       ARGOCD_SETUP_CLUSTER) cluster_name=$value ;;
       ARGOCD_SETUP_GIT_REPO) git_repo=$value ;;
       ARGOCD_SETUP_IAM_POLICY) iam_policy_name=$value ;;
-      ARGOCD_SETUP_CERT_MANAGER_VERSION) cert_manager_version=$value ;;
       ARGOCD_TEARDOWN_WAIT_SECONDS) wait_seconds=${value:-600} ;;
       ARGOCD_TEARDOWN_TERRAFORM_DIR) terraform_dir=$value ;;
       ARGOCD_TEARDOWN_*) die "$config_file:$line_number: Unknown teardown setting: $key" ;;
@@ -201,12 +196,8 @@ while (( $# )); do
       usage
       exit 0
       ;;
-    --full-destroy)
-      full_destroy=true
-      shift
-      continue
-      ;;
-    --destroy-cluster)
+    --yes|-y)
+      auto_approve=true
       shift
       continue
       ;;
@@ -219,7 +210,6 @@ while (( $# )); do
     --cluster) cluster_name=$2 ;;
     --iam-policy) iam_policy_name=$2 ;;
     --git-repo) git_repo=$2 ;;
-    --cert-manager) cert_manager_version=$2 ;;
     --wait-seconds) wait_seconds=$2 ;;
     --terraform-dir) terraform_dir=$2 ;;
     *) die "Unknown option: $option. See --help." ;;
@@ -231,10 +221,7 @@ missing=()
 [[ -n $aws_region ]] || missing+=(ARGOCD_SETUP_REGION)
 [[ -n $cluster_name ]] || missing+=(ARGOCD_SETUP_CLUSTER)
 [[ -n $git_repo ]] || missing+=(ARGOCD_SETUP_GIT_REPO)
-if [[ $full_destroy == true ]]; then
-  [[ -n $iam_policy_name ]] || missing+=(ARGOCD_SETUP_IAM_POLICY)
-  [[ -n $cert_manager_version ]] || missing+=(ARGOCD_SETUP_CERT_MANAGER_VERSION)
-fi
+[[ -n $iam_policy_name ]] || missing+=(ARGOCD_SETUP_IAM_POLICY)
 if (( ${#missing[@]} )); then
   die "Missing settings: ${missing[*]}. Set them in $config_file or use --help for flags."
 fi
@@ -247,9 +234,6 @@ timeout="${wait_seconds}s"
 for tool in aws kubectl eksctl jq terraform; do
   command -v "$tool" >/dev/null || die "Required command not found: $tool"
 done
-if [[ $full_destroy == true ]]; then
-  command -v helm >/dev/null || die 'Helm is required with --full-destroy.'
-fi
 
 printf '\nStage 1. Verify the AWS and Kubernetes target\n'
 cluster=$(read_eks_cluster)
@@ -266,18 +250,10 @@ trap 'rm -f -- "$kubeconfig"' EXIT
 export KUBECONFIG="$kubeconfig" AWS_REGION="$aws_region"
 aws eks update-kubeconfig --name "$cluster_name" --region "$aws_region" \
   --kubeconfig "$KUBECONFIG" >/dev/null
-kube_context=$(kubectl config current-context)
 kube_endpoint=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 [[ $kube_endpoint == "$cluster_endpoint" ]] || die 'Kubeconfig points to a different API.'
 kubectl get namespaces -o name >/dev/null
 
-if [[ $full_destroy == true ]]; then
-  # Helm connection environment variables can override the kubeconfig.
-  for override in "${!HELM_KUBE@}"; do
-    unset "$override"
-  done
-  helm_cmd=(helm --kubeconfig "$kubeconfig" --kube-context "$kube_context")
-fi
 terraform -chdir="$terraform_dir" init -input=false -lockfile=readonly
 printf 'Terraform workspace: '
 terraform -chdir="$terraform_dir" workspace show
@@ -301,7 +277,7 @@ if [[ -n $app ]]; then
     and (.spec.source.chart // "") == ""
     and ((.spec.sources // []) | length == 0)
   ' <<< "$app" >/dev/null || die 'The vProfile app source or destination changed.'
-  if [[ $full_destroy == true ]] && ! jq -e '
+  if ! jq -e '
     (.metadata.finalizers // []) | index("resources-finalizer.argocd.argoproj.io") != null
   ' <<< "$app" >/dev/null; then
     die 'The vProfile app is missing its cascade finalizer.'
@@ -348,8 +324,8 @@ else
   printf 'Argo CD ingress is already absent.\n'
 fi
 
-if [[ $full_destroy == true && -n $app ]]; then
-  printf '\nFull teardown. Remove the vProfile application\n'
+if [[ -n $app ]]; then
+  printf '\nRemove the vProfile application\n'
   # Argo CD can delete claims during the cascade, while EBS CSI is still running.
   printf 'Review claims and volumes before deleting %s.\n' "$app_name"
   kubectl get pvc --all-namespaces -o wide
@@ -357,10 +333,14 @@ if [[ $full_destroy == true && -n $app ]]; then
   printf 'Check the CLAIM and RECLAIM POLICY columns for the vProfile volumes.\n'
   printf 'A Delete reclaim policy can permanently delete the backing volume.\n'
   printf 'Back up any data you want to keep before continuing.\n'
-  approval="delete $app_name data"
-  printf 'Type "%s" to approve this cascade: ' "$approval" >/dev/tty
-  read -r confirmation </dev/tty || die 'Interactive confirmation requires a terminal.'
-  [[ $confirmation == "$approval" ]] || die 'Application data deletion was not approved.'
+  if [[ $auto_approve == true ]]; then
+    printf 'Deletion of %s and its data approved by --yes.\n' "$app_name"
+  else
+    approval="delete $app_name data"
+    printf 'Type "%s" to approve this cascade: ' "$approval" >/dev/tty
+    read -r confirmation </dev/tty || die 'Interactive confirmation requires a terminal.'
+    [[ $confirmation == "$approval" ]] || die 'Application data deletion was not approved.'
+  fi
 
   kubectl delete "$app_type" "$app_name" -n argocd \
     --ignore-not-found --wait=true --timeout="$timeout"
@@ -389,80 +369,31 @@ service_account=$(kubectl get serviceaccount "$controller" -n kube-system \
 [[ -z $service_account ]] || die "Service account still exists: $service_account"
 printf 'Controller IAM service account cleanup verified.\n'
 
-# Remove the remaining setup resources only in full mode.
-if [[ $full_destroy == true ]]; then
-  printf '\nFull teardown. Remove the remaining setup resources\n'
-  remaining_apps=$(get_custom "$app_type" --all-namespaces -o name)
-  [[ -z $remaining_apps ]] || die "Review remaining Argo CD applications: $remaining_apps"
-  confirm 'Remove the vProfile project, repository credential, and Helm releases?'
-  project=$(get_custom appprojects.argoproj.io vprofile -n argocd \
-    --ignore-not-found -o name)
-  if [[ -n $project ]]; then
-    kubectl delete "$project" -n argocd --ignore-not-found --timeout="$timeout"
-  fi
-  repo_secret=$(kubectl get secret -n argocd \
-    -l argocd.argoproj.io/secret-type=repository -o json | jq -r --arg url "$git_repo" '
-      .items[]
-      | select(.data.url == ($url | @base64) and (.data.project // "") == "")
-      | .metadata.name
-    ')
-  if [[ -n $repo_secret ]]; then
-    [[ $repo_secret != *$'\n'* ]] || die 'More than one repository credential matched.'
-    kubectl delete secret "$repo_secret" -n argocd --ignore-not-found
-  fi
-  "${helm_cmd[@]}" uninstall argocd -n argocd \
-    --ignore-not-found --wait --timeout "$timeout"
-  "${helm_cmd[@]}" uninstall "$controller" -n kube-system \
-    --ignore-not-found --wait --timeout "$timeout"
-
-  # The setup may have reused a shared policy. Delete only an unused original version.
-  policy_arn="arn:$partition:iam::$account_id:policy/$iam_policy_name"
-  if policy=$(aws iam get-policy --policy-arn "$policy_arn" \
-    --query Policy --output json 2>&1); then
-    if jq -e '
-      .AttachmentCount == 0 and .PermissionsBoundaryUsageCount == 0
-      and .DefaultVersionId == "v1"
-    ' <<< "$policy" >/dev/null; then
-      versions=$(aws iam list-policy-versions --policy-arn "$policy_arn" \
-        --query 'Versions[].VersionId' --output text)
-      if [[ $versions == v1 ]]; then
-        printf 'Unused controller policy: %s\n' "$policy_arn"
-        if approve 'Delete this policy if it was created by the setup helper?'; then
-          aws iam delete-policy --policy-arn "$policy_arn"
-        fi
+policy_arn="arn:$partition:iam::$account_id:policy/$iam_policy_name"
+if policy=$(aws iam get-policy --policy-arn "$policy_arn" \
+  --query Policy --output json 2>&1); then
+  # A reused policy may be shared or have been modified after setup.
+  if jq -e '
+    .AttachmentCount == 0 and .PermissionsBoundaryUsageCount == 0 and .DefaultVersionId == "v1"
+  ' <<< "$policy" >/dev/null; then
+    versions=$(aws iam list-policy-versions --policy-arn "$policy_arn" \
+      --query 'Versions[].VersionId' --output text)
+    policy_owner=$(jq -r '.Tags[]? | select(.Key == "vprofile-setup-cluster") | .Value' \
+      <<< "$policy")
+    if [[ $versions == v1 ]] &&
+      [[ $policy_owner == "$cluster_arn" || ( -z $policy_owner && $auto_approve == false ) ]]; then
+      printf 'Unused controller policy: %s\n' "$policy_arn"
+      if approve 'Delete this policy if it was created by the setup helper?'; then
+        aws iam delete-policy --policy-arn "$policy_arn"
       fi
     else
-      printf 'Keeping the shared or modified controller IAM policy %s.\n' "$policy_arn"
+      printf 'Review the retained controller IAM policy separately: %s\n' "$policy_arn"
     fi
-  elif [[ $policy != *NoSuchEntity* ]]; then
-    die "$policy"
+  else
+    printf 'Keeping the shared or modified controller IAM policy %s.\n' "$policy_arn"
   fi
-
-  # Removing cert-manager CRDs cascades to custom resources across the cluster.
-  cert_resources=(
-    certificates.cert-manager.io
-    certificaterequests.cert-manager.io
-    issuers.cert-manager.io
-    clusterissuers.cert-manager.io
-    orders.acme.cert-manager.io
-    challenges.acme.cert-manager.io
-  )
-  cert_installed=$(kubectl get namespace cert-manager --ignore-not-found -o name)
-  cert_objects=
-  for resource in "${cert_resources[@]}"; do
-    crd=$(kubectl get crd "$resource" --ignore-not-found -o name)
-    if [[ -n $crd ]]; then
-      cert_installed=$crd
-      objects=$(kubectl get "$resource" --all-namespaces -o name)
-      cert_objects+=$objects
-    fi
-  done
-  if [[ -n $cert_installed ]]; then
-    [[ -z $cert_objects ]] || die "Review remaining cert-manager resources: $cert_objects"
-    confirm "Remove cert-manager $cert_manager_version and its CRDs?"
-    kubectl delete --ignore-not-found --wait=true --timeout="$timeout" \
-      -f "$cert_manager_releases/download/$cert_manager_version/cert-manager.yaml"
-  fi
+elif [[ $policy != *NoSuchEntity* ]]; then
+  die "$policy"
 fi
 
 # Stage 5. Let Terraform destroy its own resources after a final dependency check.
@@ -477,18 +408,26 @@ pending_volumes=$(kubectl get pv -o json | jq -r '
 ')
 [[ -z $pending_volumes ]] || die "Wait for persistent volume cleanup: $pending_volumes"
 printf '\nReview any remaining storage above. Terraform destroys the entire workspace.\n'
-printf 'Type the cluster name (%s) to proceed to the Terraform destroy plan: ' \
-  "$cluster_name" >/dev/tty
-read -r confirmation </dev/tty || die 'Interactive confirmation requires a terminal.'
-[[ $confirmation == "$cluster_name" ]] || die 'Cluster name did not match.'
+if [[ $auto_approve == false ]]; then
+  printf 'Type the cluster name (%s) to proceed to the Terraform destroy plan: ' \
+    "$cluster_name" >/dev/tty
+  read -r confirmation </dev/tty || die 'Interactive confirmation requires a terminal.'
+  [[ $confirmation == "$cluster_name" ]] || die 'Cluster name did not match.'
+fi
 require_clear_networking
 latest_cluster=$(read_eks_cluster)
 jq -e --arg arn "$cluster_arn" --arg endpoint "$cluster_endpoint" --arg vpc "$vpc_id" '
   .arn == $arn and .endpoint == $endpoint and .resourcesVpcConfig.vpcId == $vpc
 ' <<< "$latest_cluster" >/dev/null || die 'The live EKS cluster changed during cleanup.'
 check_terraform_target
-printf 'Pre-destroy checks passed. Review the Terraform plan before confirming.\n'
-terraform -chdir="$terraform_dir" destroy -input=true -auto-approve=false \
-  -var="cluster_name=$cluster_name" -var="region=$aws_region" </dev/tty
+destroy_cmd=(terraform -chdir="$terraform_dir" destroy
+  -var="cluster_name=$cluster_name" -var="region=$aws_region")
+if [[ $auto_approve == true ]]; then
+  printf 'Pre-destroy checks passed. Terraform destroy approved by --yes.\n'
+  "${destroy_cmd[@]}" -input=false -auto-approve
+else
+  printf 'Pre-destroy checks passed. Review the Terraform plan before confirming.\n'
+  "${destroy_cmd[@]}" -input=true -auto-approve=false </dev/tty
+fi
 exit
 }
