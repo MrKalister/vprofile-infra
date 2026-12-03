@@ -244,7 +244,9 @@ show_command 'Read the target EKS cluster endpoint.' "${describe_cluster[@]}"
 if cluster_endpoint=$(AWS_CLI_ERROR_FORMAT=legacy "${describe_cluster[@]}" 2>"$describe_error"); then
   cat "$describe_error" >&2
   printf 'Using existing EKS cluster %s in %s.\n' "$cluster_name" "$aws_region"
-elif grep -q '^An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation:' "$describe_error"; then
+elif grep -Eq \
+  '^(aws: \[ERROR\]:[[:blank:]]+)?An error occurred \(ResourceNotFoundException\) when calling the DescribeCluster operation:' \
+  "$describe_error"; then
   need terraform
   need jq
   nodegroup_name=$default_nodegroup_name
