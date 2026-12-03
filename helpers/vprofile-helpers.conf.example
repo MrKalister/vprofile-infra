@@ -4,7 +4,7 @@
 
 # --------------------------- Terraform CI setup ---------------------------
 
-# Choose a name for a dedicated AWS IAM role for Terraform pull request plans.
+# Choose a name for a dedicated AWS IAM role for Terraform plans on PRs and main.
 # Find existing names in AWS Console > IAM > Roles.
 TF_CI_PLAN_ROLE_NAME=<role-name>
 
@@ -15,6 +15,7 @@ TF_CI_GITHUB_REPO=<github-owner>/<infra-repo-name>
 # GitHub OIDC debugger to check it, especially if the repository customizes it.
 # https://docs.github.com/en/actions/reference/security/oidc#debugging-your-oidc-claims
 # For immutable subjects, use the alternative assignment below with numeric IDs.
+# The helper derives the main branch subject from TF_CI_APPLY_OIDC_SUBJECT.
 TF_CI_PLAN_OIDC_SUBJECT=repo:<github-owner>/<infra-repo>:pull_request
 # TF_CI_PLAN_OIDC_SUBJECT=repo:<github-owner>@<owner-id>/<infra-repo>@<repo-id>:pull_request
 

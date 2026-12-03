@@ -10,7 +10,7 @@
       "Condition": {
         "StringEquals": {
           "@OIDC_HOST@:aud": "sts.amazonaws.com",
-          "@OIDC_HOST@:sub": "@OIDC_SUBJECT@"
+          "@OIDC_HOST@:sub": "@OIDC_SUBJECTS_JSON@"
         }
       }
     }

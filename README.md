@@ -198,7 +198,7 @@ Use a local `terraform.tfvars` file or `-var` to override the defaults in
 Both workflows use the Terraform defaults and backend checked into the
 repository. Review those settings before deploying with CI.
 
-### Pull request plans and main validation
+### Pull request and main plans
 
 The [Terraform workflow](.github/workflows/terraform.yml) runs when a PR
 targeting `main` opens, reopens, or receives new commits. It validates Terraform
@@ -207,9 +207,14 @@ without AWS credentials. For branches in the same repository, it also runs
 Terraform Validate and Plan → Plan**. Fork PRs run validation only. Keep
 **Send write tokens to workflows from pull requests** disabled.
 
-Each push to `main`, including a PR merge, runs `terraform validate` on the
-updated branch without AWS credentials. Find the result in **Actions →
-Terraform**.
+Each push to `main`, including a PR merge, validates the configuration and
+runs a fresh read-only plan against the S3 state. Find the result in
+**Actions → Terraform → Terraform Validate and Plan → Plan**.
+
+To receive a Telegram reminder when that plan contains changes, set
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in **Settings → Secrets and
+variables → Actions**. The message links to the plan and the manual Apply
+workflow. An empty plan skips the reminder. A plan error fails the job.
 
 The [CI setup helper](helpers/setup-terraform-ci.sh) configures the plan and
 apply roles in one run. Use AWS credentials that can manage the GitHub OIDC
@@ -228,10 +233,16 @@ GitHub OIDC debugger to check the claim. [GitHub OIDC debugging][github-oidc-deb
 
 Command-line options override the file. Run the helper with `--help` for the flags.
 
-Use an IAM role dedicated to Terraform pull request plans. The helper checks
+Use an IAM role dedicated to Terraform plans. The helper checks
 existing role policies and installs the read-only policy before granting
-GitHub trust. The role can read the configured S3 state and the AWS resource
-metadata Terraform uses to plan.
+GitHub trust. It uses the configured PR subject and derives the exact main
+branch subject from the repository identity in `TF_CI_APPLY_OIDC_SUBJECT`.
+The role can read the configured S3 state and AWS resource metadata.
+
+If you set up the roles before this workflow started planning on `main`,
+rerun the updated helper before merging it so IAM accepts main runs. Use
+`bash helpers/setup-terraform-ci.sh --no-gh` if both ARN variables are
+already set.
 
 ### Apply after merging to main
 
@@ -277,7 +288,7 @@ once before the first run.
    - Set `TERRAFORM_APPLY_ROLE_ARN` under **Settings → Environments → eks →
      Environment variables**.
 
-After merging a pull request into `main`, check the validation run in
+After merging a pull request into `main`, check the plan in
 **Actions → Terraform**. To deploy, go to **Actions → Terraform Apply →
 Run workflow**, select `main`, and click **Run workflow** in the dropdown.
 The manual run checks that its commit is still at the tip of `main`, then
