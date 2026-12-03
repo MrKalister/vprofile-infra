@@ -13,6 +13,7 @@ argocd_domain=''
 manifest_repo_dir=''
 git_repo=''
 ssh_key_path=''
+secrets_file=''
 argocd_server=''
 alb_wait_seconds=600
 auto_approve=false
@@ -61,6 +62,53 @@ run_change() {
   "$@"
 }
 
+setup_vprofile_secret() (
+  # Keep credential parsing and the Secret payload out of shell traces.
+  set +x
+  local secrets_file=$1
+  local line key namespace
+  local line_number=0
+  local -a required_keys=(DB_USERNAME DB_PASSWORD RABBITMQ_USERNAME RABBITMQ_PASSWORD)
+  local -A seen_keys=()
+
+  [[ -f $secrets_file ]] || die "Secrets file not found or not a regular file: $secrets_file"
+  [[ -r $secrets_file ]] || die "Secrets file is not readable: $secrets_file"
+  while IFS= read -r line || [[ -n $line ]]; do
+    line_number=$((line_number + 1))
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:blank:]]*(#|$) ]] && continue
+    [[ $line =~ ^[[:blank:]]*([a-zA-Z_][a-zA-Z0-9_]*)= ]] || \
+      die "$secrets_file:$line_number: Expected KEY=value."
+    key=${BASH_REMATCH[1]}
+    [[ -z ${seen_keys[$key]:-} ]] || die "$secrets_file:$line_number: Duplicate key $key."
+    if [[ ${line#*=} == *[![:space:]]* ]]; then
+      seen_keys[$key]=present
+    else
+      seen_keys[$key]=empty
+    fi
+  done < "$secrets_file" || die "Could not read secrets file: $secrets_file"
+
+  for key in "${required_keys[@]}"; do
+    [[ ${seen_keys[$key]:-} == present ]] || die "$secrets_file: Missing or empty value for $key."
+  done
+
+  namespace=$(run_local 'Check API access and look up the vprofile namespace.' \
+    kubectl get namespace vprofile --ignore-not-found --request-timeout=30s -o name) || \
+    die 'Could not check the vprofile namespace. Check Kubernetes API access.'
+  if [[ -z $namespace ]]; then
+    run_local 'Create the vprofile namespace.' kubectl create namespace vprofile || \
+      die 'Could not create the vprofile namespace.'
+  fi
+
+  # kubectl errors can include the submitted Secret, so report failures without the payload.
+  if ! kubectl create secret generic vprofile-secrets --namespace vprofile \
+    --from-env-file="$secrets_file" --dry-run=client -o yaml 2>/dev/null \
+    | kubectl apply --server-side --field-manager=vprofile-setup --force-conflicts \
+    -f - -o name 2>/dev/null; then
+    die 'Could not create or update Secret vprofile-secrets in namespace vprofile. Check the file format and Kubernetes access.'
+  fi
+)
+
 read_initial_admin_password() {
   kubectl -n argocd get secret argocd-initial-admin-secret --ignore-not-found \
     -o jsonpath='{.data.password}'
@@ -88,6 +136,10 @@ Create the target EKS cluster with Terraform if it is missing, then install
 the load balancer controller and Argo CD, expose Argo CD through an ALB, and
 configure the vProfile Argo CD project/application.
 
+Provide DB_USERNAME, DB_PASSWORD, RABBITMQ_USERNAME, and RABBITMQ_PASSWORD as
+KEY=value lines in the configured secrets file. Setup loads all entries into
+the vprofile-secrets Secret in the vprofile namespace before installing Argo CD.
+
 Cluster creation requires Terraform, jq, and access to the repository's S3
 state backend. The helper uses the selected Terraform workspace.
 
@@ -104,6 +156,7 @@ Required settings:
   --domain HOST            ARGOCD_SETUP_DOMAIN
   --manifest-repo DIR      ARGOCD_SETUP_MANIFEST_REPO
   --ssh-key PATH           ARGOCD_SETUP_SSH_KEY
+  --secrets-file PATH      ARGOCD_SETUP_SECRETS_FILE
   --git-repo URL           ARGOCD_SETUP_GIT_REPO
 
 Optional settings and flags:
@@ -155,6 +208,7 @@ if [[ -e $config_file ]]; then
       ARGOCD_SETUP_MANIFEST_REPO) manifest_repo_dir=$value ;;
       ARGOCD_SETUP_GIT_REPO) git_repo=$value ;;
       ARGOCD_SETUP_SSH_KEY) ssh_key_path=$value ;;
+      ARGOCD_SETUP_SECRETS_FILE) secrets_file=$value ;;
       ARGOCD_SETUP_SERVER) argocd_server=$value ;;
       ARGOCD_SETUP_ALB_WAIT_SECONDS) alb_wait_seconds=${value:-600} ;;
       ARGOCD_SETUP_*) die "$config_file:$line_number: Unknown Argo CD setting: $key" ;;
@@ -191,6 +245,7 @@ while (( $# )); do
     --cert-manager) cert_manager_version=$2 ;;
     --git-repo) git_repo=$2 ;;
     --ssh-key) ssh_key_path=$2 ;;
+    --secrets-file) secrets_file=$2 ;;
     --argocd-server) argocd_server=$2 ;;
     --alb-wait-seconds) alb_wait_seconds=$2 ;;
     *) die "Unknown option: $option. See --help." ;;
@@ -208,6 +263,7 @@ missing=()
 [[ -n $argocd_domain ]] || missing+=(ARGOCD_SETUP_DOMAIN)
 [[ -n $manifest_repo_dir ]] || missing+=(ARGOCD_SETUP_MANIFEST_REPO)
 [[ -n $ssh_key_path ]] || missing+=(ARGOCD_SETUP_SSH_KEY)
+[[ -n $secrets_file ]] || missing+=(ARGOCD_SETUP_SECRETS_FILE)
 [[ -n $git_repo ]] || missing+=(ARGOCD_SETUP_GIT_REPO)
 if (( ${#missing[@]} )); then
   die "Missing settings: ${missing[*]}. Set them in $config_file or use --help for flags."
@@ -218,6 +274,9 @@ nodegroup_name=${nodegroup_name:-$default_nodegroup_name}
 argocd_server=${argocd_server:-$argocd_domain}
 if [[ $ssh_key_path == '~/'* ]]; then
   ssh_key_path="$HOME/${ssh_key_path:2}"
+fi
+if [[ $secrets_file == '~/'* ]]; then
+  secrets_file="$HOME/${secrets_file:2}"
 fi
 [[ -d $manifest_repo_dir ]] || die "Manifest repository not found: $manifest_repo_dir"
 [[ -f $ssh_key_path ]] || die "SSH key not found: $ssh_key_path"
@@ -270,6 +329,8 @@ else
   die 'Could not determine whether the EKS cluster exists.'
 fi
 [[ $cluster_endpoint == https://* ]] || die 'The EKS cluster did not return an API endpoint.'
+run_local 'Wait for the target EKS cluster to become active.' \
+  aws eks wait cluster-active --name "$cluster_name" --region "$aws_region"
 
 # Bind Helm and kubectl to the verified EKS endpoint using a temporary kubeconfig.
 export KUBECONFIG="$kubeconfig"
@@ -279,6 +340,10 @@ run_local 'Create a temporary kubeconfig for the target cluster.' \
 kube_context=$(kubectl config current-context)
 kube_endpoint=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
 [[ $kube_endpoint == "$cluster_endpoint" ]] || die 'Kubeconfig points to a different API.'
+
+# Prepare the application Secret before Argo CD can sync workloads.
+run_change 'Create or update the vProfile application Secret.' \
+  setup_vprofile_secret "$secrets_file"
 
 # Helm connection environment variables can override the kubeconfig.
 for override in "${!HELM_KUBE@}"; do

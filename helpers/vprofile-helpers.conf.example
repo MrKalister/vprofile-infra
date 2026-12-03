@@ -84,6 +84,10 @@ ARGOCD_SETUP_GIT_REPO=git@github.com:<github-owner>/<helm-repo>.git
 # A path starting with ~/ or an absolute path works from any directory.
 ARGOCD_SETUP_SSH_KEY=<ssh-private-key-path>
 
+# Enter the path to the vProfile secrets file. All its entries go into the Secret.
+# A path starting with ~/ or an absolute path works from any directory.
+ARGOCD_SETUP_SECRETS_FILE=~/.config/vprofile/secrets.env
+
 # Optional. Override the hostname passed to argocd login.
 # When omitted, the CLI logs in to ARGOCD_SETUP_DOMAIN.
 # ARGOCD_SETUP_SERVER=<argocd-cli-hostname>
