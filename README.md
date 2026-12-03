@@ -17,9 +17,14 @@ Run the helpers from the repository root in a terminal with Bash 4+.
 | jq and curl | [Install jq][jq] and [install curl][curl] |
 | GitHub CLI (optional for CI) | [Install gh][gh] and [run gh auth login][gh-auth] |
 
-1. Check the deployment account with `aws sts get-caller-identity`. Use credentials
-   that can access Terraform state and manage the AWS resources, including IAM
-   and CloudFormation.
+1. Check that your active AWS credentials point to the intended deployment account.
+   The credentials need access to Terraform state and permission to manage AWS
+   resources, including IAM and CloudFormation.
+
+   ```bash
+   aws sts get-caller-identity
+   ```
+
 2. Create or reuse a private S3 bucket for Terraform state. Enable versioning
    for recovery and update [backend.tf](backend.tf) to match the bucket and state key.
 3. Clone the Helm repository with `helm/vprofile` on `main` and have an SSH key
@@ -38,8 +43,8 @@ fi
 
 Replace the placeholders in the sections you use, following the comments.
 
-Review Terraform defaults in [variables.tf](variables.tf). 
-Use `terraform.tfvars` for local overrides. 
+Review Terraform defaults in [variables.tf](variables.tf).
+Use `terraform.tfvars` for local overrides.
 Use the same backend and workspace for setup and teardown.
 
 ## 3. Set up EKS and vProfile
@@ -49,35 +54,49 @@ has Kubernetes admin access. Check for ready managed nodes, an IAM OIDC provider
 and public subnets for the load balancer.
 [EKS access guide][eks-access] · [Load balancer prerequisites][alb]
 
-1. Run `bash helpers/setup-vprofile.sh` and review the prompts. The helper provisions
-   EKS if needed and installs cert-manager, the load balancer controller, and Argo CD.
+1. Run the setup helper and review the prompts. It provisions EKS if needed and
+   installs cert-manager, the load balancer controller, and Argo CD.
+
+   ```bash
+   bash helpers/setup-vprofile.sh
+   ```
+
 2. Create the DNS CNAME printed by the helper. Wait for it to resolve, then continue.
 3. At the login prompt, use the generated `admin` password. After setup completes,
    change the password and check sync and health with `argocd app get vprofile`.
 
 Setup rewrites `argocd-ingress.yaml` in this repo and the vProfile manifests in the
-Helm checkout. On reruns, it resetting the Argo CD admin password.
+Helm checkout. On reruns, it prompts before resetting the Argo CD admin password.
 
 ## 4. Tear down
 
-Back up application data and remove any manual DNS CNAMEs for vProfile and
-Argo CD. Then run one of these commands while the cluster and controllers
-are still running.
+1. **Remove DNS records first.** At your DNS provider, delete any CNAMEs you
+   manually created for this deployment's vProfile and Argo CD load balancers.
+2. Back up application data.
+3. Run teardown while the cluster and controllers are still running.
+
+   ```bash
+   bash helpers/teardown-vprofile.sh
+   ```
+
+The helper removes the ingresses, vProfile application, and controller AWS resources
+before Terraform destroys the entire workspace. It prompts before deleting app data
+and lets you review the Terraform plan.
+
+To approve application data deletion, Terraform destroy, and the other prompts
+automatically, use the following command in step 3. Automatic IAM policy deletion
+requires an unused controller policy that setup tagged for this cluster.
 
 ```bash
-# Clear ingress dependencies before Terraform destroy
-bash helpers/teardown-vprofile.sh
-
-# Also uninstall vProfile, Argo CD, and the setup add-ons
-bash helpers/teardown-vprofile.sh --full-destroy
+bash helpers/teardown-vprofile.sh --yes
 ```
 
-Confirm DNS removal when prompted. Full teardown also asks you to review volumes
-and confirm application data deletion. Both modes ask you to type the cluster name
-and review the Terraform plan before destroying the entire workspace.
+Review retained volumes, ACM certificates, the state bucket, and CI roles separately.
+Use the cost inventory helper to list resources that may incur charges.
 
-After cleanup, review retained volumes, ACM certificates, the state bucket, and CI roles. 
-Run `bash helpers/check-aws-cost-resources.sh` to list resources that may  incur charges.
+```bash
+bash helpers/check-aws-cost-resources.sh
+```
 
 ## 5. GitHub Actions
 
@@ -86,10 +105,16 @@ Run `bash helpers/check-aws-cost-resources.sh` to list resources that may  incur
 2. Fill in the Terraform CI section of the helper config. Match the checked-in
    backend and use the exact OIDC subjects for the PR and `eks` environment.
    [Check OIDC claims][github-oidc]
-3. With AWS permissions to manage the GitHub OIDC provider and IAM roles,
-   run `bash helpers/setup-terraform-ci.sh`. It sets up the Plan and Apply roles
-   and publishes their ARNs as GitHub Actions variables. Use `--no-gh` to print
-   the ARNs and set the variables manually as described in the config.
+3. Run the CI setup helper with AWS permissions to manage the GitHub OIDC provider
+   and IAM roles. It sets up the Plan and Apply roles and publishes their ARNs as
+   GitHub Actions variables.
+
+   ```bash
+   bash helpers/setup-terraform-ci.sh
+   ```
+
+   Use `--no-gh` to print the ARNs and set the variables manually as described in
+   the config.
 
 [Terraform](.github/workflows/terraform.yml) validates PRs to `main` and runs a
 read-only plan for same-repository PRs and pushes to `main`. Fork PRs validate
