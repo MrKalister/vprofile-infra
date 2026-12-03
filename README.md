@@ -204,7 +204,7 @@ Use a local `terraform.tfvars` file or `-var` to override the defaults in
 
 ## GitHub Actions
 
-Both workflows use the Terraform defaults and backend checked into the
+The Plan and Apply workflows use the Terraform defaults and backend checked into the
 repository. Review those settings before deploying with CI.
 
 ### Pull request and main plans
@@ -224,6 +224,11 @@ To receive a Telegram reminder when that plan contains changes, set
 `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in **Settings → Secrets and
 variables → Actions**. The message links to the plan and the manual Apply
 workflow. An empty plan skips the reminder. A plan error fails the job.
+
+The [Terraform Failure Notification workflow](.github/workflows/terraform-failure-notification.yml)
+uses the same Telegram secrets. It sends a run link when **Terraform** fails
+or times out after a push to `main`, or when a manual **Terraform Apply** from
+`main` fails or times out. Pull request results stay in GitHub Checks.
 
 The [CI setup helper](helpers/setup-terraform-ci.sh) configures the plan and
 apply roles in one run. Use AWS credentials that can manage the GitHub OIDC

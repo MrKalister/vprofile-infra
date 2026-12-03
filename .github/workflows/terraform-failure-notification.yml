@@ -1,0 +1,41 @@
+name: Terraform Failure Notification
+
+on:
+  workflow_run:
+    workflows: [Terraform, Terraform Apply]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  notify:
+    name: Notify on Telegram
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') &&
+      ((github.event.workflow_run.name == 'Terraform' && github.event.workflow_run.event == 'push') ||
+      (github.event.workflow_run.name == 'Terraform Apply' && github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Terraform failure alert
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FAILED_WORKFLOW: ${{ github.event.workflow_run.name }}
+          FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
+          FAILED_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo '::notice::Telegram alert skipped. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in GitHub Actions secrets.'
+            exit 0
+          fi
+
+          message=$(printf 'Сбой GitHub Actions: %s\nРепозиторий: %s\nВетка: main\nКоммит: %.7s\n\nОткрыть запуск:\n%s' \
+            "$FAILED_WORKFLOW" "$GITHUB_REPOSITORY" "$FAILED_SHA" "$FAILED_RUN_URL")
+
+          curl --fail --silent --show-error --max-time 15 --config - \
+            --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+            --data-urlencode "text=$message" \
+            --output /dev/null \
+            <<< "url = \"https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage\""
