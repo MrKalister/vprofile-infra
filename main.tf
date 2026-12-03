@@ -14,7 +14,8 @@ resource "aws_vpc" "main" {
   enable_dns_support   = true
 
   tags = {
-    Name = "${var.cluster_name}-vpc"
+    Name                = "${var.cluster_name}-vpc"
+    TerraformApplyCheck = "manual-run-1"
   }
 }
 
