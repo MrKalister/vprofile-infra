@@ -54,8 +54,30 @@ has Kubernetes admin access. Check for ready managed nodes, an IAM OIDC provider
 and public subnets for the load balancer.
 [EKS access guide][eks-access] · [Load balancer prerequisites][alb]
 
+Set `ARGOCD_SETUP_SECRETS_FILE` in `helpers/vprofile-helpers.conf` to the path of
+your secrets file, for example `~/.config/vprofile/secrets.env`. You can override
+it with `--secrets-file PATH`. Relative paths are resolved from the directory
+where you run setup. Keep the file outside the repository and readable by the
+user running setup.
+
+```dotenv
+DB_USERNAME=<database-username>
+DB_PASSWORD=<database-password>
+RABBITMQ_USERNAME=<rabbitmq-username>
+RABBITMQ_PASSWORD=<rabbitmq-password>
+```
+
+Include each required key once, with a non-empty, single-line value in
+`KEY=value` format. You can add other `KEY=value` entries. Kubectl reads the file
+directly and sends all entries to the same Secret, so include only values meant
+for that Secret. Quotes, spaces, and dollar signs after the first `=` are part of
+the value.
+
 1. Run the setup helper and review the prompts. It provisions EKS if needed and
-   installs cert-manager, the load balancer controller, and Argo CD.
+   waits for it to become active. After configuring kubeconfig and checking API
+   access, setup ensures the `vprofile` namespace exists and creates or updates
+   the `vprofile-secrets` Secret. It then installs cert-manager, the load balancer
+   controller, and Argo CD before configuring the application for automatic sync.
 
    ```bash
    bash helpers/setup-vprofile.sh
