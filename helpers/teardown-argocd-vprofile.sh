@@ -165,7 +165,6 @@ config_file="$helper_dir/vprofile-helpers.conf"
 aws_region=''
 cluster_name=''
 git_repo=''
-github_account=''
 iam_policy_name=''
 cert_manager_version=''
 wait_seconds=600
@@ -186,7 +185,6 @@ if [[ -e $config_file ]]; then
       ARGOCD_SETUP_REGION) aws_region=$value ;;
       ARGOCD_SETUP_CLUSTER) cluster_name=$value ;;
       ARGOCD_SETUP_GIT_REPO) git_repo=$value ;;
-      ARGOCD_SETUP_GITHUB_ACCOUNT) github_account=$value ;;
       ARGOCD_SETUP_IAM_POLICY) iam_policy_name=$value ;;
       ARGOCD_SETUP_CERT_MANAGER_VERSION) cert_manager_version=$value ;;
       ARGOCD_TEARDOWN_WAIT_SECONDS) wait_seconds=${value:-600} ;;
@@ -228,10 +226,6 @@ while (( $# )); do
   esac
   shift 2
 done
-
-if [[ -z $git_repo && -n $github_account ]]; then
-  git_repo="git@github.com:$github_account/vprofile-helm.git"
-fi
 
 missing=()
 [[ -n $aws_region ]] || missing+=(ARGOCD_SETUP_REGION)

@@ -12,7 +12,6 @@ certificate_arn=''
 argocd_domain=''
 manifest_repo_dir=''
 git_repo=''
-github_account=''
 ssh_key_path=''
 argocd_server=''
 alb_wait_seconds=600
@@ -95,7 +94,6 @@ Command-line options override their corresponding settings.
 Required settings:
   --region REGION          ARGOCD_SETUP_REGION
   --cluster NAME           ARGOCD_SETUP_CLUSTER
-  --nodegroup NAME         ARGOCD_SETUP_NODEGROUP
   --iam-policy NAME        ARGOCD_SETUP_IAM_POLICY
   --argocd-chart VERSION   ARGOCD_SETUP_CHART_VERSION
   --cert-manager VERSION   ARGOCD_SETUP_CERT_MANAGER_VERSION
@@ -103,16 +101,15 @@ Required settings:
   --domain HOST            ARGOCD_SETUP_DOMAIN
   --manifest-repo DIR      ARGOCD_SETUP_MANIFEST_REPO
   --ssh-key PATH           ARGOCD_SETUP_SSH_KEY
-  --git-repo URL           ARGOCD_SETUP_GIT_REPO, or use --github-account
+  --git-repo URL           ARGOCD_SETUP_GIT_REPO
 
 Optional settings and flags:
-  --github-account NAME    ARGOCD_SETUP_GITHUB_ACCOUNT, owner of vprofile-helm
-  --argocd-server HOST     ARGOCD_SETUP_SERVER, otherwise use the Argo CD domain
+  --nodegroup NAME         ARGOCD_SETUP_NODEGROUP (default <cluster-name>-nodes)
+  --argocd-server HOST     ARGOCD_SETUP_SERVER, CLI login host (defaults to --domain)
   --alb-wait-seconds N     ARGOCD_SETUP_ALB_WAIT_SECONDS (default 600)
   --yes, -y                Approve setup changes automatically
   --help, -h               Show this help
 
-An explicit Git URL takes precedence over the GitHub account shorthand.
 Run from the directory where you want argocd-ingress.yaml written.
 
 The helper applies the ingress and writes and applies the project and app
@@ -153,7 +150,6 @@ if [[ -e $config_file ]]; then
       ARGOCD_SETUP_DOMAIN) argocd_domain=$value ;;
       ARGOCD_SETUP_MANIFEST_REPO) manifest_repo_dir=$value ;;
       ARGOCD_SETUP_GIT_REPO) git_repo=$value ;;
-      ARGOCD_SETUP_GITHUB_ACCOUNT) github_account=$value ;;
       ARGOCD_SETUP_SSH_KEY) ssh_key_path=$value ;;
       ARGOCD_SETUP_SERVER) argocd_server=$value ;;
       ARGOCD_SETUP_ALB_WAIT_SECONDS) alb_wait_seconds=${value:-600} ;;
@@ -189,7 +185,6 @@ while (( $# )); do
     --iam-policy) iam_policy_name=$2 ;;
     --argocd-chart) argocd_chart_version=$2 ;;
     --cert-manager) cert_manager_version=$2 ;;
-    --github-account) github_account=$2 ;;
     --git-repo) git_repo=$2 ;;
     --ssh-key) ssh_key_path=$2 ;;
     --argocd-server) argocd_server=$2 ;;
@@ -202,7 +197,6 @@ done
 missing=()
 [[ -n $aws_region ]] || missing+=(ARGOCD_SETUP_REGION)
 [[ -n $cluster_name ]] || missing+=(ARGOCD_SETUP_CLUSTER)
-[[ -n $nodegroup_name ]] || missing+=(ARGOCD_SETUP_NODEGROUP)
 [[ -n $iam_policy_name ]] || missing+=(ARGOCD_SETUP_IAM_POLICY)
 [[ -n $argocd_chart_version ]] || missing+=(ARGOCD_SETUP_CHART_VERSION)
 [[ -n $cert_manager_version ]] || missing+=(ARGOCD_SETUP_CERT_MANAGER_VERSION)
@@ -210,12 +204,12 @@ missing=()
 [[ -n $argocd_domain ]] || missing+=(ARGOCD_SETUP_DOMAIN)
 [[ -n $manifest_repo_dir ]] || missing+=(ARGOCD_SETUP_MANIFEST_REPO)
 [[ -n $ssh_key_path ]] || missing+=(ARGOCD_SETUP_SSH_KEY)
-[[ -n $git_repo || -n $github_account ]] || missing+=(ARGOCD_SETUP_GIT_REPO)
+[[ -n $git_repo ]] || missing+=(ARGOCD_SETUP_GIT_REPO)
 if (( ${#missing[@]} )); then
   die "Missing settings: ${missing[*]}. Set them in $config_file or use --help for flags."
 fi
 
-git_repo=${git_repo:-git@github.com:$github_account/vprofile-helm.git}
+nodegroup_name=${nodegroup_name:-"${cluster_name}-nodes"}
 argocd_server=${argocd_server:-$argocd_domain}
 if [[ $ssh_key_path == '~/'* ]]; then
   ssh_key_path="$HOME/${ssh_key_path:2}"

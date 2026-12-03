@@ -32,7 +32,7 @@ Fill in the section for the helper you plan to run. Git ignores the local copy.
 
 For a local deployment, review the plan before confirming `terraform apply`.
 See [Terraform settings](#terraform-settings) to change the defaults, or use
-[manual apply in GitHub Actions](#manual-apply) to deploy from CI.
+[manual apply in GitHub Actions](#apply-after-merging-to-main) to deploy from CI.
 
 ```bash
 aws sts get-caller-identity
@@ -74,16 +74,22 @@ certificate for `argocd.kalister.biz`. Check ACM to see whether you can reuse
 that certificate. After the load balancer is created, you'll need access to
 your DNS provider to point the Argo CD hostname at it.
 
-`ARGOCD_SETUP_MANIFEST_REPO` is the path to your local `vprofile-helm` checkout.
-Relative paths start from the directory where you run the script. From the
-repo root, use `../vprofile-helm` if the repos are next to each other. Use an
+`ARGOCD_SETUP_MANIFEST_REPO` is the path to your local Helm repository checkout.
+Relative paths start from the directory where you run the script. Use an
 absolute path to reuse the same setting from any directory.
 The helper writes or overwrites the vProfile project and application YAML
 files in that folder's `argocd/` directory. Set `ARGOCD_SETUP_GIT_REPO` to the
-SSH clone URL and `ARGOCD_SETUP_SSH_KEY` to the path to your private deploy key.
+SSH clone URL Argo CD uses to fetch `helm/vprofile` from `main`. Set
+`ARGOCD_SETUP_SSH_KEY` to the path to a private key with read access to that
+repository.
+
+`ARGOCD_SETUP_SERVER` is an optional hostname override for `argocd login`.
+The helper logs in to `ARGOCD_SETUP_DOMAIN` by default.
 
 Fill in the Argo CD section in `helpers/vprofile-helpers.conf`.
 Command-line options override the matching `ARGOCD_SETUP_` settings.
+The helper defaults to Terraform's `<cluster-name>-nodes` naming convention.
+Set `ARGOCD_SETUP_NODEGROUP` or use `--nodegroup` if your node group has a custom name.
 Setup uses a temporary kubeconfig to point Helm and kubectl at the same EKS
 cluster.
 
@@ -205,30 +211,27 @@ Each push to `main`, including a PR merge, runs `terraform validate` on the
 updated branch without AWS credentials. Find the result in **Actions →
 Terraform**.
 
-Use [the CI setup helper](helpers/setup-terraform-ci.sh) with active AWS
-credentials that can manage the GitHub OIDC provider and plan role. To have
-the helper set the repository variable, log in with `gh auth login` first.
+The [CI setup helper](helpers/setup-terraform-ci.sh) configures the plan and
+apply roles in one run. Use AWS credentials that can manage the GitHub OIDC
+provider and both roles. To set the GitHub variables automatically, install
+GitHub CLI (`gh`) and run `gh auth login` before running the helper.
+The [IAM policy templates](helpers/policies) define the Plan and Apply
+permissions and the GitHub OIDC trust policy.
 
-Fill in the five required `TF_CI_` settings in `helpers/vprofile-helpers.conf`.
-Use the exact `sub` claim from a pull request run as `TF_CI_OIDC_SUBJECT`.
+Fill in the Terraform CI section of `helpers/vprofile-helpers.conf`. Set
+`TF_CI_PLAN_ROLE_NAME` and `TF_CI_APPLY_ROLE_NAME` to different role names,
+and copy the bucket and full key from [backend.tf](backend.tf).
+Use the exact `sub` claim from a pull request run as `TF_CI_PLAN_OIDC_SUBJECT`.
 GitHub supports both the legacy format `repo:OWNER/REPO:pull_request` and the
 immutable format `repo:OWNER@OWNER_ID/REPO@REPO_ID:pull_request`. Use the
 GitHub OIDC debugger to check the claim. [GitHub OIDC debugging][github-oidc-debug]
 
-```bash
-bash helpers/setup-terraform-ci.sh
-```
-
-Command-line options override the file. You can also supply all five settings
-on the command line. Run the helper with `--help` for the flags.
+Command-line options override the file. Run the helper with `--help` for the flags.
 
 Use an IAM role dedicated to Terraform pull request plans. The helper checks
 existing role policies and installs the read-only policy before granting
 GitHub trust. The role can read the configured S3 state and the AWS resource
-metadata Terraform uses to plan. The helper also sets `TERRAFORM_PLAN_ROLE_ARN`.
-To enter the ARN manually, set `TF_CI_SET_GITHUB_VARIABLE=false` or pass
-`--no-gh`. Set the repository variable under
-**Settings → Secrets and variables → Actions → Variables**.
+metadata Terraform uses to plan.
 
 ### Apply after merging to main
 
@@ -237,17 +240,42 @@ once before the first run.
 
 1. Create a GitHub environment named `eks` and restrict it to `main` under
    **Deployment branches and tags**.
-2. Create a dedicated IAM role that trusts the GitHub OIDC provider. Set its
-   maximum session duration to at least two hours. Require the audience
-   `sts.amazonaws.com` and this exact subject. [GitHub OIDC reference][github-oidc]
+2. Set `TF_CI_GITHUB_REPO`, `TF_CI_APPLY_ROLE_NAME`,
+   `TF_CI_APPLY_OIDC_SUBJECT`, `TF_CI_APPLY_REGION`, and
+   `TF_CI_APPLY_CLUSTER_NAME` in `helpers/vprofile-helpers.conf`.
+   Copy the exact `sub` claim for the `eks` environment. The immutable
+   subject for this repository is shown below. [GitHub OIDC reference][github-oidc]
 
    ```text
    repo:MrKalister@90730760/vprofile-infra@1460704839:environment:eks
    ```
-3. Grant the role permissions to manage the Terraform resources, including
-   `iam:PassRole` for the EKS service roles. Grant `s3:ListBucket` on the state
-   bucket and `s3:GetObject` and `s3:PutObject` on the state key.
-4. Set `TERRAFORM_APPLY_ROLE_ARN` to the role ARN in the `eks` environment.
+3. Run the helper to configure both roles.
+
+   ```bash
+   bash helpers/setup-terraform-ci.sh
+   ```
+
+   With `TF_CI_APPLY_POLICY_ARN` unset, the helper adds the inline policy
+   `TerraformApply` to a new Apply role or an existing role without permissions
+   policies. The policy covers the EKS cluster, its VPC and IAM resources,
+   and read/write access to the configured S3 state. Set the helper's region
+   and cluster name to match the deployment. You can also supply them with
+   `--apply-region` and `--apply-cluster`. These settings scope the generated
+   policy and do not change Terraform inputs.
+   The helper keeps a role's existing permissions. Set
+   `TF_CI_APPLY_POLICY_ARN` to attach a customer-managed policy from the
+   same AWS account.
+
+   The helper sets OIDC trust to the configured subject with audience
+   `sts.amazonaws.com` and ensures a maximum session duration of at least two
+   hours. With `gh`, it sets both variables without printing their ARN values.
+   Pass `--no-gh` or set `TF_CI_SET_GITHUB_VARIABLES=false` to print the ARNs
+   for manual entry.
+
+   - Set `TERRAFORM_PLAN_ROLE_ARN` under **Settings → Secrets and variables →
+     Actions → Variables**.
+   - Set `TERRAFORM_APPLY_ROLE_ARN` under **Settings → Environments → eks →
+     Environment variables**.
 
 After merging a pull request into `main`, check the validation run in
 **Actions → Terraform**. To deploy, go to **Actions → Terraform Apply →
