@@ -82,11 +82,14 @@ reset_admin_password() {
 
 usage() {
   cat <<'EOF'
-Usage: bash helpers/setup-argocd-vprofile.sh [options]
+Usage: bash helpers/setup-vprofile.sh [options]
 
-Configure the current AWS identity's EKS cluster, install the load balancer
-controller and Argo CD, expose Argo CD through an ALB, then configure the
-vProfile Argo CD project/application.
+Create the target EKS cluster with Terraform if it is missing, then install
+the load balancer controller and Argo CD, expose Argo CD through an ALB, and
+configure the vProfile Argo CD project/application.
+
+Cluster creation requires Terraform, jq, and access to the repository's S3
+state backend. The helper uses the selected Terraform workspace.
 
 Set the ARGOCD_SETUP_ values in vprofile-helpers.conf beside this script.
 Command-line options override their corresponding settings.
@@ -104,7 +107,8 @@ Required settings:
   --git-repo URL           ARGOCD_SETUP_GIT_REPO
 
 Optional settings and flags:
-  --nodegroup NAME         ARGOCD_SETUP_NODEGROUP (default <cluster-name>-nodes)
+  --nodegroup NAME         ARGOCD_SETUP_NODEGROUP for an existing cluster
+                           (Terraform-created node group: <cluster-name>-nodes)
   --argocd-server HOST     ARGOCD_SETUP_SERVER, CLI login host (defaults to --domain)
   --alb-wait-seconds N     ARGOCD_SETUP_ALB_WAIT_SECONDS (default 600)
   --yes, -y                Approve setup changes automatically
@@ -119,7 +123,7 @@ Rerunning setup resets the admin password and restarts the existing Argo CD
 server before login. First-time setup uses the password Argo CD generates.
 
 With the config filled in:
-  bash helpers/setup-argocd-vprofile.sh
+  bash helpers/setup-vprofile.sh
 EOF
 }
 
@@ -209,7 +213,8 @@ if (( ${#missing[@]} )); then
   die "Missing settings: ${missing[*]}. Set them in $config_file or use --help for flags."
 fi
 
-nodegroup_name=${nodegroup_name:-"${cluster_name}-nodes"}
+default_nodegroup_name="${cluster_name}-nodes"
+nodegroup_name=${nodegroup_name:-$default_nodegroup_name}
 argocd_server=${argocd_server:-$argocd_domain}
 if [[ $ssh_key_path == '~/'* ]]; then
   ssh_key_path="$HOME/${ssh_key_path:2}"
@@ -223,18 +228,50 @@ for cmd in aws eksctl kubectl helm curl argocd; do
 done
 export AWS_REGION="$aws_region"
 
-# Use a temporary kubeconfig and bind Helm to the verified EKS endpoint.
 echo 'Checking AWS identity and EKS cluster...'
 run_local 'Read the current AWS identity.' aws sts get-caller-identity >/dev/null
-cluster_endpoint=$(run_local 'Read the target EKS cluster endpoint.' \
-  aws eks describe-cluster --name "$cluster_name" --region "$aws_region" \
-  --query 'cluster.endpoint' --output text)
-[[ $cluster_endpoint == https://* ]] || die 'Could not identify the EKS API endpoint.'
 
 temp_dir=$(mktemp -d)
 kubeconfig="$temp_dir/kubeconfig"
 tmp_policy="$temp_dir/controller-policy.json"
-trap 'rm -f -- "$kubeconfig" "$tmp_policy"; rmdir -- "$temp_dir"' EXIT
+describe_error="$temp_dir/describe-cluster.err"
+tf_plan="$temp_dir/eks.tfplan"
+trap 'rm -f -- "$kubeconfig" "$tmp_policy" "$describe_error" "$tf_plan"; rmdir -- "$temp_dir"' EXIT
+
+describe_cluster=(aws eks describe-cluster --name "$cluster_name" --region "$aws_region"
+  --query 'cluster.endpoint' --output text)
+show_command 'Read the target EKS cluster endpoint.' "${describe_cluster[@]}"
+if cluster_endpoint=$(AWS_CLI_ERROR_FORMAT=legacy "${describe_cluster[@]}" 2>"$describe_error"); then
+  cat "$describe_error" >&2
+  printf 'Using existing EKS cluster %s in %s.\n' "$cluster_name" "$aws_region"
+elif grep -Eq \
+  '^(aws: \[ERROR\]:[[:blank:]]+)?An error occurred \(ResourceNotFoundException\) when calling the DescribeCluster operation:' \
+  "$describe_error"; then
+  need terraform
+  need jq
+  nodegroup_name=$default_nodegroup_name
+  terraform_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+  terraform_cmd=(terraform -chdir="$terraform_dir")
+  run_local 'Initialize Terraform for EKS provisioning.' \
+    "${terraform_cmd[@]}" init -input=false -lockfile=readonly
+  run_local "Plan creation of EKS cluster $cluster_name with node group $nodegroup_name." \
+    "${terraform_cmd[@]}" plan -input=false -out="$tf_plan" \
+    -var="cluster_name=$cluster_name" -var="region=$aws_region"
+  # A different cluster in the selected workspace could result in a replacement.
+  if ! "${terraform_cmd[@]}" show -json "$tf_plan" | jq -e \
+    'all(.resource_changes[]?; (.change.actions | index("delete")) == null)' >/dev/null; then
+    die 'Could not verify a Terraform plan without resource deletions. Check the workspace and plan.'
+  fi
+  run_change 'Apply the Terraform plan to provision EKS.' \
+    "${terraform_cmd[@]}" apply -input=false "$tf_plan"
+  cluster_endpoint=$(run_local 'Read the provisioned EKS cluster endpoint.' "${describe_cluster[@]}")
+else
+  cat "$describe_error" >&2
+  die 'Could not determine whether the EKS cluster exists.'
+fi
+[[ $cluster_endpoint == https://* ]] || die 'The EKS cluster did not return an API endpoint.'
+
+# Bind Helm and kubectl to the verified EKS endpoint using a temporary kubeconfig.
 export KUBECONFIG="$kubeconfig"
 run_local 'Create a temporary kubeconfig for the target cluster.' \
   aws eks update-kubeconfig --name "$cluster_name" --region "$aws_region" \

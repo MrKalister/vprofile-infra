@@ -48,12 +48,13 @@ TF_CI_APPLY_CLUSTER_NAME=<cluster-name>
 
 # --------------------------- Argo CD and vProfile setup ---------------------------
 
-# Use the Terraform region and cluster name in your deployment.
-# Run terraform output -raw cluster_name to get the live cluster name.
+# Set the region and cluster name for provisioning or using an existing cluster.
+# Run terraform output -raw cluster_name to get the name of a Terraform-managed cluster.
 ARGOCD_SETUP_REGION=<aws-region>
 ARGOCD_SETUP_CLUSTER=<cluster-name>
 
-# Optional. Override the default <cluster-name>-nodes.
+# Optional. Use a custom node group name for an existing cluster.
+# Terraform creates <cluster-name>-nodes when provisioning a new cluster.
 # ARGOCD_SETUP_NODEGROUP=<node-group-name>
 
 # Enter the full IAM policy name for the AWS Load Balancer Controller.

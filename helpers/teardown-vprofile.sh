@@ -11,7 +11,7 @@ readonly app_name=vprofile
 
 usage() {
   cat <<'EOF'
-Usage: bash helpers/teardown-argocd-vprofile.sh [options]
+Usage: bash helpers/teardown-vprofile.sh [options]
 
 Delete the vProfile ingress first and the Argo CD ingress second, verify
 AWS load balancer cleanup, remove the controller IAM service account, then
@@ -42,10 +42,10 @@ the state bucket, and retained storage are left for separate review.
 
 Examples:
   # Delete both ingresses and the IAM service account, then review Terraform destroy.
-  bash helpers/teardown-argocd-vprofile.sh
+  bash helpers/teardown-vprofile.sh
 
   # Remove the remaining Argo CD setup resources before Terraform destroy.
-  bash helpers/teardown-argocd-vprofile.sh --full-destroy
+  bash helpers/teardown-vprofile.sh --full-destroy
 EOF
 }
 

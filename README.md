@@ -2,8 +2,8 @@
 
 Terraform provisions an Amazon EKS cluster, a managed node group, and an EBS
 CSI add-on in a VPC with two public subnets. The Kubernetes API is public and
-worker nodes receive public IPs. The setup helper installs Argo CD and deploys
-vProfile from Git.
+worker nodes receive public IPs. The setup helper provisions a missing EKS
+cluster, installs Argo CD, and deploys vProfile from Git.
 
 ## Prerequisites
 
@@ -28,10 +28,10 @@ fi
 
 Fill in the section for the helper you plan to run. Git ignores the local copy.
 
-## 1. Provision the cluster
+## 1. Provision the cluster separately (optional)
 
-For a local deployment, review the plan before confirming `terraform apply`.
-See [Terraform settings](#terraform-settings) to change the defaults, or use
+For a separate local deployment, review the plan before confirming
+`terraform apply`. See [Terraform settings](#terraform-settings) to change the defaults, or use
 [manual apply in GitHub Actions](#apply-after-merging-to-main) to deploy from CI.
 
 ```bash
@@ -56,10 +56,11 @@ kubectl get nodes
 
 ## 2. Set up Argo CD and vProfile
 
-Run [the setup helper](helpers/setup-argocd-vprofile.sh) once the EKS nodes are
-ready. Install `eksctl`, Helm, `curl`, and the Argo CD CLI (`argocd`). Use AWS
-credentials that can administer the cluster, create the load balancer
-controller's IAM policy and service account stack, and grant the EKS worker
+Run [the setup helper](helpers/setup-vprofile.sh) to use an existing
+EKS cluster with ready nodes or to provision a new one. Install `eksctl`, Helm,
+`curl`, and the Argo CD CLI (`argocd`). Cluster creation also requires
+Terraform and `jq`. Use AWS credentials that can administer the cluster,
+create the load balancer controller's IAM policy and service account stack, and grant the EKS worker
 role access to ECR. The helper uses `eksctl` to create the stack in CloudFormation.
 
 Open **AWS Certificate Manager** in the cluster's region (`us-east-1` by
@@ -88,19 +89,27 @@ The helper logs in to `ARGOCD_SETUP_DOMAIN` by default.
 
 Fill in the Argo CD section in `helpers/vprofile-helpers.conf`.
 Command-line options override the matching `ARGOCD_SETUP_` settings.
-The helper defaults to Terraform's `<cluster-name>-nodes` naming convention.
-Set `ARGOCD_SETUP_NODEGROUP` or use `--nodegroup` if your node group has a custom name.
+Terraform names the new node group `<cluster-name>-nodes`. For an existing
+cluster with a custom node group name, set `ARGOCD_SETUP_NODEGROUP` or pass
+`--nodegroup`.
 Setup uses a temporary kubeconfig to point Helm and kubectl at the same EKS
 cluster.
 
 ```bash
-bash helpers/setup-argocd-vprofile.sh
+bash helpers/setup-vprofile.sh
 ```
 
-1. The helper sets up the controller's IAM policy and service account, then
+1. The helper checks whether the cluster exists in the configured region for
+   the current AWS account. If it is missing, the helper initializes
+   Terraform from the infrastructure repository root and plans with the
+   setup region and cluster name. The plan uses the configured S3 backend
+   and selected workspace. Review it before applying
+   unless you passed `--yes`. Plans that include deletions are rejected.
+   If the cluster already exists, setup skips Terraform.
+2. The helper sets up the controller's IAM policy and service account, then
    installs cert-manager, the AWS Load Balancer Controller, and Argo CD.
    It overwrites and applies [argocd-ingress.yaml](argocd-ingress.yaml).
-2. The helper waits up to 600 seconds for the public load balancer hostname.
+3. The helper waits up to 600 seconds for the public load balancer hostname.
    Adjust this with `ARGOCD_SETUP_ALB_WAIT_SECONDS` or `--alb-wait-seconds`.
    When it prints the hostname, create the requested CNAME. Once it resolves,
    continue and log in as `admin` with the generated password printed in the
@@ -108,7 +117,7 @@ bash helpers/setup-argocd-vprofile.sh
    to reset the admin password and restart `argocd-server` before login.
    `--yes` approves the reset automatically. The new password replaces any
    password previously set in the UI.
-3. The helper registers the Helm repository, grants the worker node role
+4. The helper registers the Helm repository, grants the worker node role
    `AmazonEC2ContainerRegistryFullAccess`, and writes and applies the project
    and application manifests under `argocd/` in the local checkout. Argo CD
    syncs vProfile to the `vprofile` namespace.
@@ -120,7 +129,7 @@ Use `--help` for the flags. The Git source must have the chart at
 ## 3. Tear down the cluster
 
 Back up any application data you need to keep. Run
-[the teardown helper](helpers/teardown-argocd-vprofile.sh) while the cluster and
+[the teardown helper](helpers/teardown-vprofile.sh) while the cluster and
 its controllers are still running. You need `eksctl` and `jq`, plus Helm for
 full teardown. Use the deployment's Terraform backend, workspace, and inputs,
 with AWS and Kubernetes permissions to remove the resources.
@@ -135,10 +144,10 @@ workspace.
 
 ```bash
 # Clear ingress dependencies and review Terraform destroy.
-bash helpers/teardown-argocd-vprofile.sh
+bash helpers/teardown-vprofile.sh
 
 # Also uninstall Argo CD, vProfile, and the setup add-ons.
-bash helpers/teardown-argocd-vprofile.sh --full-destroy
+bash helpers/teardown-vprofile.sh --full-destroy
 ```
 
 The helper verifies the cluster against Terraform state, pauses vProfile
